@@ -23,7 +23,8 @@ permissions:
   pull-requests: write
   issues: write
   id-token: write
-  actions: read
+  # write: a push run dispatches one run per conflicting pull request (see find).
+  actions: write
 
 jobs:
   find:
@@ -32,17 +33,35 @@ jobs:
     timeout-minutes: 10
     outputs:
       prs: ${{ steps.find.outputs.prs }}
+      runner: ${{ steps.find.outputs.runner }}
     env:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
       ONE: ${{ github.event.inputs.pr }}
+      # Runner: MACOS_RUNNER for work that touches MACOS_PATHS, else ubuntu-latest; empty MACOS_RUNNER means always Linux (home repo docs/adr/0002).
+      MACOS_RUNNER: ''
+      MACOS_PATHS: ''
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
     steps:
       - id: find
         run: |
           set -euo pipefail
           if [[ -n "${ONE:-}" ]]; then
             [[ "$ONE" =~ ^[0-9]+$ ]] || { echo "::error::pr must be a number"; exit 1; }
-            echo "prs=[$ONE]" >> "$GITHUB_OUTPUT"; exit 0
+            echo "prs=[$ONE]" >> "$GITHUB_OUTPUT"
+            PR=$ONE
+            # The runner: macOS only when the pull request changes the iOS app's paths.
+            runner=ubuntu-latest
+            if [[ -n "$MACOS_RUNNER" ]]; then
+              if files=$(gh pr diff "$PR" --repo "$REPO" --name-only 2>/dev/null); then
+                grep -qE "$MACOS_PATHS" <<<"$files" && runner=$MACOS_RUNNER
+              else
+                runner=$MACOS_RUNNER   # the diff is too large to list: assume iOS
+              fi
+            fi
+            echo "runner=$runner" >> "$GITHUB_OUTPUT"
+            echo "Runner for #$PR: $runner" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
           fi
           # GitHub computes mergeability lazily after a push; ask until it answers.
           for _ in $(seq 1 12); do
@@ -52,7 +71,13 @@ jobs:
           done
           prs=$(jq -c '[.[] | select(.mergeable == "CONFLICTING") | .number]' <<<"$list")
           echo "Conflicting agent pull requests: $prs" | tee -a "$GITHUB_STEP_SUMMARY"
-          echo "prs=$prs" >> "$GITHUB_OUTPUT"
+          # claude-code-action refuses a push event ("Unsupported event type: push"), so a
+          # push only finds the pull requests and starts one dispatched run for each.
+          for n in $(jq -r '.[]' <<<"$prs"); do
+            gh workflow run agent-update-branch.yml --repo "$REPO" --ref "$DEFAULT_BRANCH" -f pr="$n"
+            echo "Dispatched a run for #$n" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+          echo "prs=[]" >> "$GITHUB_OUTPUT"
 
   resolve:
     needs: find
@@ -64,7 +89,8 @@ jobs:
     concurrency:
       group: agent-update-branch-${{ matrix.pr }}
       cancel-in-progress: false
-    runs-on: ubuntu-latest
+    # A push run resolves no pull request itself (see find), so one runner serves the single PR.
+    runs-on: ${{ needs.find.outputs.runner || 'ubuntu-latest' }}
     timeout-minutes: 60
     env:
       GH_TOKEN: ${{ github.token }}
@@ -89,6 +115,10 @@ jobs:
 
       - run: npm ci
 
+      # The agent's GitHub token is minted when the action starts; the rules tell it this time.
+      - id: start
+        run: echo "at=$(date -u +%H:%M) UTC" >> "$GITHUB_OUTPUT"
+
       - id: claude
         uses: anthropics/claude-code-action@v1
         with:
@@ -97,11 +127,11 @@ jobs:
           restrict_untrusted_prs: "false"
           plugin_marketplaces: https://github.com/anthropics/claude-plugins-official.git
           plugins: mattpocock-skills@claude-plugins-official
-          settings: '{"effortLevel": "medium"}'
+          settings: '{"effortLevel": "medium", "env": {"BASH_DEFAULT_TIMEOUT_MS": "300000", "BASH_MAX_TIMEOUT_MS": "1800000"}}'
           claude_args: |
             --model claude-opus-5-5
-            --allowedTools "Read,Edit,Write,Glob,Grep,Task,Skill,TodoWrite,WebFetch,Bash"
-            --append-system-prompt "No one is watching this run. Run every sub-agent, task and command in the foreground and wait for it: the session ends the moment you stop, and anything left in the background is killed. Your GitHub access (gh, git push) expires about 60 minutes after the run starts, so push your work by minute 50 and say in your reply what is left."
+            --allowedTools "Read,Edit,Write,Glob,Grep,Task,Skill,TodoWrite,Monitor,WebFetch,Bash"
+            --append-system-prompt "No one is watching this run, and it ends the moment you end your turn: keep your turn open until every command, test and sub-agent you started has finished. A command that may run past 10 minutes runs with run_in_background, and you wait on it with Monitor until it prints its result. Your GitHub access (gh, git push) expires 60 minutes after ${{ steps.start.outputs.at }}, when this run started; push by minute 50 and say in your reply what is left. Your token cannot push files under .github/workflows/ or run gh workflow run: put a workflow change in the pull request as an owner step with the exact YAML. Edit files with the Edit tool; a scripted replace asserts that its text matched."
 
           prompt: |
             Pull request #${{ matrix.pr }} in ${{ github.repository }} no longer merges cleanly with
