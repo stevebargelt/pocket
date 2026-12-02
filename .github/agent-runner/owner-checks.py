@@ -26,6 +26,16 @@ of the same behaviour replaces it).
 
 Uses gh, with GH_TOKEN, in the repository GITHUB_REPOSITORY (or the current one).
 
+FIRST, IS IT AN OWNER CHECK AT ALL? The owner never types a sequence of commands.
+- A check that is only commands (change a setting, send traffic, query, put it back) is a
+  proof script the pull request adds (an app with tools/proofs/: see its docs), run by an
+  approved workflow; the owner's part is clicking Approve. Without one yet, file the script
+  as its own ready-for-agent issue and list the check as waiting on it.
+- A check that needs the owner's eyes or hands (phone, device, browser, judgement) is a
+  scenario for the app's owner-check runner (tools/owner-checks/), when it has one: one
+  command that does the setup and asks the owner yes/no. Add the scenario in the pull request.
+- Only when neither exists yet does it fall back to the steps below.
+
 THE FORMAT OF AN OWNER CHECK (every kind but dev). The owner follows it cold, weeks later,
 without opening the pull request, a doc or the code, and without asking anyone:
   <first line: what this proves, in one short sentence>
@@ -35,10 +45,19 @@ without opening the pull request, a doc or the code, and without asking anyone:
   command that runs it. Setup that every check in the sitting shares (installing the app,
   signing in, building and starting a simulator) goes once in the sitting's "Set up once"
   block (`setup <kind>`); the item then says "the sitting's setup, then:" and only what is
-  particular to it.
+  particular to it. When the check needs something a deploy or apply creates, test for the
+  thing itself (`az resource show …` → prints its name), never that a run reported success:
+  a run that skipped also reports success. Install any CLI extension a step uses up front,
+  so no hidden "install it? (Y/n)" prompt hangs a command inside $( ).
   1. One action per numbered step: the exact click path (Screen → **Button**), or a command
      to paste with every value filled in, or the one command that prints a value it needs.
      No "follow the doc": copy the doc's steps in (a link may follow as the source).
+     Each step ends with what the owner should see: "→ prints …", "→ the screen shows …".
+     A step that prints nothing when it works says so and gives a one-line command that
+     confirms it (→ prints nothing; check: `echo "$X"` shows …). Name any harmless noise
+     the step prints (a CLI warning) so it isn't mistaken for a failure. A command aimed at
+     something the check breaks on purpose gets a time limit (curl --max-time 30) and says
+     what a timeout prints, so a hang shows as output, not silence.
   **Passes if:** what the owner sees, exactly (the text on screen, the output line).
   **Undo:** anything to put back afterwards (only when a step changed something).
 Each check stands alone: no "on that cook" or "after the checks above".
@@ -139,7 +158,7 @@ def load(n):
                 first = t.group(2)
                 if first.endswith(")_") and " _(" in first:
                     first = first[: first.rfind(" _(")]
-                rest = [ln[2:] if ln.startswith("  ") else ln for ln in shown[1:]]
+                rest = [re.sub(r"^(\s*)(\d+)\\\. ", r"\1\2. ", ln[2:] if ln.startswith("  ") else ln) for ln in shown[1:]]
                 if "text" not in cur or cur["state"] not in FINISHED:
                     cur["text"] = "\n".join([first] + rest)
 
@@ -213,7 +232,8 @@ def render_item(it, weight):
         meta.append(f"covered by {it.get('note') or '?'}")
     lines = [f"<!-- item {note_json(it)} -->", f"{first} _({' · '.join(meta)})_"]
     if it["state"] not in FINISHED:
-        lines += ["  " + ln if ln.strip() else "" for ln in text[1:]]
+        # "1\\." keeps GitHub from turning the steps into a nested list it renumbers (i, ii, iii).
+        lines += ["  " + re.sub(r"^(\s*)(\d+)\. ", r"\1\2\\. ", ln) if ln.strip() else "" for ln in text[1:]]
     return "\n".join(lines)
 
 
