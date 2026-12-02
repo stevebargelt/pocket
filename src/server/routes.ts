@@ -45,7 +45,7 @@ const SENTINEL_PORT: KeymapPort = {
 /** /text and /session are independent stateless calls; the read path coerces an
  *  unknown/missing context to the default so a bad query never yields empty text. */
 function coerceContext(raw: unknown): Context {
-  return CONTEXTS.includes(raw as Context) ? (raw as Context) : DEFAULT_CONTEXT;
+  return CONTEXTS.find((c) => c === raw) ?? DEFAULT_CONTEXT;
 }
 
 const isNonNegativeInt = (n: unknown): n is number =>
@@ -190,7 +190,7 @@ export function createApiRouter(db: Db, keymap: KeymapPort = SENTINEL_PORT): Rou
   });
 
   router.post("/session", (req, res) => {
-    const payload = req.body as SessionPayload;
+    const payload: SessionPayload = req.body;
     const error = validateSessionPayload(payload);
     if (error) {
       res.status(400).json({ error });
@@ -219,7 +219,7 @@ export function createApiRouter(db: Db, keymap: KeymapPort = SENTINEL_PORT): Rou
   // --- PKT-12: shortcut drills (own tables; never sessions/keystrokes) ---
 
   router.post("/shortcut-drills", (req, res) => {
-    const payload = req.body as ShortcutDrillPayload;
+    const payload: ShortcutDrillPayload = req.body;
     const error = validateShortcutDrillPayload(payload);
     if (error) {
       res.status(400).json({ error });

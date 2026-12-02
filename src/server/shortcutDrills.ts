@@ -28,13 +28,15 @@ const SELECT_ALL_DRILLS = `
   SELECT id, started_at AS startedAt, ended_at AS endedAt, layout_fingerprint AS layoutFingerprint
   FROM shortcut_drills ORDER BY started_at ASC, id ASC`;
 
-function toAttempt(r: {
+interface AttemptDbRow {
   drillId: number;
   expected: string;
   actual: string;
   latencyMs: number;
   correct: number;
-}): AttemptRecord {
+}
+
+function toAttempt(r: AttemptDbRow): AttemptRecord {
   return { ...r, correct: r.correct === 1 };
 }
 
@@ -51,7 +53,9 @@ export function upsertShortcutDrill(
   payload: ShortcutDrillPayload,
   fp: string,
 ): { drill: ShortcutDrillRow; created: boolean } {
-  const findByClientId = db.prepare(`SELECT id FROM shortcut_drills WHERE client_id = ?`);
+  const findByClientId = db.prepare<[string], { id: number }>(
+    `SELECT id FROM shortcut_drills WHERE client_id = ?`,
+  );
   const insertDrill = db.prepare(
     `INSERT INTO shortcut_drills (client_id, started_at, ended_at, layout_fingerprint)
      VALUES (?, ?, ?, ?)`,
@@ -62,7 +66,7 @@ export function upsertShortcutDrill(
   );
 
   const tx = db.transaction((): { id: number; created: boolean } => {
-    const existing = findByClientId.get(payload.clientId) as { id: number } | undefined;
+    const existing = findByClientId.get(payload.clientId);
     if (existing) return { id: existing.id, created: false };
 
     const info = insertDrill.run(payload.clientId, payload.startedAt, payload.endedAt, fp);
@@ -81,16 +85,16 @@ export function upsertShortcutDrill(
   });
 
   const { id, created } = tx();
-  const drill = db.prepare(SELECT_DRILL_BY_ID).get(id) as DrillRecord;
-  const attempts = (
-    db
-      .prepare(
-        `SELECT drill_id AS drillId, expected_chord AS expected, actual_chord AS actual,
-                latency_ms AS latencyMs, correct
-         FROM shortcut_attempts WHERE drill_id = ? ORDER BY idx, id`,
-      )
-      .all(id) as Parameters<typeof toAttempt>[0][]
-  ).map(toAttempt);
+  const drill = db.prepare<[number], DrillRecord>(SELECT_DRILL_BY_ID).get(id);
+  if (!drill) throw new Error(`shortcut drill ${id} not found after save`);
+  const attempts = db
+    .prepare<[number], AttemptDbRow>(
+      `SELECT drill_id AS drillId, expected_chord AS expected, actual_chord AS actual,
+              latency_ms AS latencyMs, correct
+       FROM shortcut_attempts WHERE drill_id = ? ORDER BY idx, id`,
+    )
+    .all(id)
+    .map(toAttempt);
   return { drill: { ...drill, summary: summarizeAttempts(attempts) }, created };
 }
 
@@ -99,16 +103,16 @@ export function upsertShortcutDrill(
  * Two queries total: the drills, then every attempt grouped in memory by drill.
  */
 export function listShortcutDrills(db: Db): ShortcutDrillRow[] {
-  const drills = db.prepare(SELECT_ALL_DRILLS).all() as DrillRecord[];
+  const drills = db.prepare<[], DrillRecord>(SELECT_ALL_DRILLS).all();
   if (drills.length === 0) return [];
 
   const rows = db
-    .prepare(
+    .prepare<[], AttemptDbRow>(
       `SELECT drill_id AS drillId, expected_chord AS expected, actual_chord AS actual,
               latency_ms AS latencyMs, correct
        FROM shortcut_attempts ORDER BY drill_id, idx, id`,
     )
-    .all() as Parameters<typeof toAttempt>[0][];
+    .all();
 
   const byDrill = new Map<number, AttemptRecord[]>();
   for (const r of rows) {

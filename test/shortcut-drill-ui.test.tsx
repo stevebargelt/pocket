@@ -18,9 +18,28 @@ import {
 } from "../src/shared/chords";
 import type { ShortcutDrillPayload, ShortcutDrillRow } from "../src/shared/types";
 import { SHORTCUT_MAX_LATENCY_MS } from "../src/shared/constants";
+import { defined } from "./helpers/narrow";
 
 /** A fixed, valid prompt order (30 prompts, no immediate repeat). */
 const PROMPTS: DrillChord[] = buildDrillPrompts(() => 0);
+
+/** The body of a recorded POST /api/shortcut-drills, checked to be a drill payload. */
+function drillPayload(body: unknown): ShortcutDrillPayload {
+  assert.ok(isDrillPayload(body), "the POST body is a shortcut drill payload");
+  return body;
+}
+
+function isDrillPayload(body: unknown): body is ShortcutDrillPayload {
+  return (
+    typeof body === "object" &&
+    body !== null &&
+    "clientId" in body &&
+    "startedAt" in body &&
+    "endedAt" in body &&
+    "attempts" in body &&
+    Array.isArray(body.attempts)
+  );
+}
 
 const BASE_ROUTES = {
   "GET /api/keymap": null,
@@ -36,8 +55,8 @@ const BASE_ROUTES = {
   "GET /api/text": { mode: "random", targetedBigrams: [], lines: ["hello world"], text: "hello world" },
   "POST /api/shortcut-drills": (call: FetchCall) => ({
     id: 1,
-    startedAt: (call.body as ShortcutDrillPayload).startedAt,
-    endedAt: (call.body as ShortcutDrillPayload).endedAt,
+    startedAt: drillPayload(call.body).startedAt,
+    endedAt: drillPayload(call.body).endedAt,
     layoutFingerprint: "none",
     summary: summarizeAttempts([]),
   }),
@@ -50,7 +69,7 @@ const KEY_NAMES: Record<string, string> = { backspace: "Backspace", delete: "Del
 /** A cancelable window keydown for a chord id such as `shift+cmd+c` or `backspace`. */
 function keydown(chord: string, opts: { repeat?: boolean } = {}): KeyboardEvent {
   const parts = chord.split("+");
-  const key = parts.pop()!;
+  const key = defined(parts.pop(), "the chord's key");
   return new window.KeyboardEvent("keydown", {
     key: KEY_NAMES[key] ?? key,
     ctrlKey: parts.includes("ctrl"),
@@ -140,7 +159,7 @@ test("UI path: start from Practice idle, answer 30 prompts, see results, save on
 
   const posts = calls.filter((c) => c.method === "POST" && c.url === "/api/shortcut-drills");
   assert.equal(posts.length, 1);
-  const body = posts[0].body as ShortcutDrillPayload & { attempts: Record<string, unknown>[] };
+  const body = drillPayload(posts[0].body);
   assert.match(body.clientId, /^[0-9a-f-]{36}$/);
   assert.ok(body.endedAt >= body.startedAt);
   assert.equal(body.attempts.length, 30);
@@ -148,7 +167,7 @@ test("UI path: start from Practice idle, answer 30 prompts, see results, save on
     assert.equal(a.index, i);
     assert.equal(a.expected, PROMPTS[i]);
     assert.equal(a.actual, answers[i]);
-    assert.ok(Number.isInteger(a.latencyMs) && (a.latencyMs as number) >= 0);
+    assert.ok(Number.isInteger(a.latencyMs) && a.latencyMs >= 0);
     assert.ok(!("correct" in a), "no client-sent correct field");
   });
 });
@@ -156,14 +175,14 @@ test("UI path: start from Practice idle, answer 30 prompts, see results, save on
 test("a prompt left on screen past the latency cap is recorded at the cap and the drill still saves", async (t) => {
   // Answer as the server does: 400 for any attempt above the cap.
   const answer = globalThis.fetch;
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
     if (body?.attempts?.some((a: { latencyMs: number }) => a.latencyMs > SHORTCUT_MAX_LATENCY_MS)) {
       calls.push({ url: String(input), method: (init?.method ?? "GET").toUpperCase(), body });
       return new Response(JSON.stringify({ error: "latencyMs out of range" }), { status: 400 });
     }
     return answer(input, init);
-  }) as typeof fetch;
+  };
 
   let clock = 1_000;
   t.mock.method(performance, "now", () => clock);
@@ -180,7 +199,7 @@ test("a prompt left on screen past the latency cap is recorded at the cap and th
 
   const posts = calls.filter((c) => c.method === "POST" && c.url === "/api/shortcut-drills");
   assert.equal(posts.length, 1);
-  const body = posts[0].body as ShortcutDrillPayload;
+  const body = drillPayload(posts[0].body);
   assert.equal(body.attempts[stalled].latencyMs, 30_000);
   assert.equal(body.attempts[stalled + 1].latencyMs, 500);
   assert.ok(screen.getByText("saved to history"));

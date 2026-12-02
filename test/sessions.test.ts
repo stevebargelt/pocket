@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { openDb } from "../src/server/db";
 import { saveSession, getHistory } from "../src/server/sessions";
 import type { KeystrokeRecord, SessionPayload } from "../src/shared/types";
+import { defined } from "./helpers/narrow";
 
 function bigPayload(nKeystrokes: number, startedAt: number): SessionPayload {
   const keystrokes: KeystrokeRecord[] = [];
@@ -32,12 +33,12 @@ test("saveSession persists the full keystroke buffer and computes metrics", () =
   const db = openDb(":memory:");
   const row = saveSession(db, bigPayload(2000, 1_000));
 
-  const count = db
-    .prepare("SELECT COUNT(*) AS n FROM keystrokes WHERE session_id = ?")
-    .get(row.id) as { n: number };
+  const count = defined(
+    db.prepare<[number], { n: number }>("SELECT COUNT(*) AS n FROM keystrokes WHERE session_id = ?").get(row.id),
+  );
   assert.equal(count.n, 2000, "all 2000 keystrokes persisted");
 
-  const sessionCount = db.prepare("SELECT COUNT(*) AS n FROM sessions").get() as { n: number };
+  const sessionCount = defined(db.prepare<[], { n: number }>("SELECT COUNT(*) AS n FROM sessions").get());
   assert.equal(sessionCount.n, 1);
 
   assert.ok(row.wpm > 0, "raw WPM computed");
@@ -76,11 +77,11 @@ test("saveSession without a clientId still inserts; two such calls make two rows
   const a = saveSession(db, p);
   const b = saveSession(db, p);
   assert.notEqual(a.id, b.id, "no clientId means no dedupe");
-  const { n } = db.prepare("SELECT COUNT(*) AS n FROM sessions").get() as { n: number };
+  const { n } = defined(db.prepare<[], { n: number }>("SELECT COUNT(*) AS n FROM sessions").get());
   assert.equal(n, 2);
-  const nulls = db.prepare("SELECT COUNT(*) AS n FROM sessions WHERE client_id IS NULL").get() as {
-    n: number;
-  };
+  const nulls = defined(
+    db.prepare<[], { n: number }>("SELECT COUNT(*) AS n FROM sessions WHERE client_id IS NULL").get(),
+  );
   assert.equal(nulls.n, 2, "client_id stays NULL for internal callers");
   db.close();
 });

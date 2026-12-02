@@ -26,7 +26,7 @@ for (const name of Object.getOwnPropertyNames(window)) {
   // DOM constructors and helpers (HTMLElement, KeyboardEvent, getComputedStyle, …)
   // that Node lacks. Never replace Node's own globals such as fetch or crypto.
   if (name in globalThis) continue;
-  setGlobal(name, (window as unknown as Record<string, unknown>)[name]);
+  setGlobal(name, Reflect.get(window, name));
 }
 
 // Tell React 18 this is a test environment so act() works without warnings.
@@ -46,7 +46,7 @@ export type Routes = Record<string, unknown | ((call: FetchCall) => unknown)>;
  */
 export function mockFetch(routes: Routes): FetchCall[] {
   const calls: FetchCall[] = [];
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  const mock: typeof fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = (init?.method ?? "GET").toUpperCase();
     const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
@@ -55,12 +55,13 @@ export function mockFetch(routes: Routes): FetchCall[] {
     const key = `${method} ${url.split("?")[0]}`;
     if (!(key in routes)) return new Response("not found", { status: 404 });
     const route = routes[key];
-    const payload = typeof route === "function" ? (route as (c: FetchCall) => unknown)(call) : route;
+    const payload = typeof route === "function" ? route(call) : route;
     return new Response(JSON.stringify(payload), {
       status: method === "POST" ? 201 : 200,
       headers: { "Content-Type": "application/json" },
     });
-  }) as typeof fetch;
+  };
+  globalThis.fetch = mock;
   return calls;
 }
 

@@ -133,9 +133,10 @@ flowchart TB
     trigger["pull_request<br/>or push to main"]
     npm_ci["npm ci"]
     typecheck["npm run typecheck"]
+    lint["npm run lint<br/>type-aware ESLint"]
     test["npm test<br/>node:test · API · jsdom UI tests"]
     build["npm run build"]
-    trigger --> npm_ci --> typecheck --> test --> build
+    trigger --> npm_ci --> typecheck --> lint --> test --> build
   end
 ```
 

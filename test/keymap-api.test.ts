@@ -1,7 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import express from "express";
-import type { AddressInfo } from "node:net";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -11,6 +10,7 @@ import { seedCorpus } from "../src/server/corpus";
 import { saveSession } from "../src/server/sessions";
 import { createApiRouter, type KeymapPort } from "../src/server/routes";
 import { upsertLayout, getLayout } from "../src/server/layouts";
+import { defined } from "./helpers/narrow";
 import {
   KeymapHolder,
   initKeymapHolder,
@@ -21,6 +21,7 @@ import {
 import type { Keymap } from "../src/server/keymap/types";
 import { LAYOUT_FINGERPRINT } from "../src/shared/constants";
 import type { KeystrokeRecord, SessionPayload, SessionRow } from "../src/shared/types";
+import { json, portOf } from "./helpers/http";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const FACTORY = resolve(HERE, "fixtures/keymaps/factory.keymap");
@@ -55,7 +56,7 @@ function startServer(port?: KeymapPort): Promise<{ close: () => void; base: stri
   app.use("/api", port ? createApiRouter(db, port) : createApiRouter(db));
   return new Promise((res) => {
     const server = app.listen(0, () => {
-      const p = (server.address() as AddressInfo).port;
+      const p = portOf(server);
       res({ close: () => server.close(), base: `http://localhost:${p}`, db });
     });
   });
@@ -94,7 +95,7 @@ test("no keymap: /keymap is null, /layers is empty, /drill 404s", async () => {
 test("no keymap: /text and /session behave as v1.1 with the sentinel fingerprint", async () => {
   const { close, base } = await startServer();
   try {
-    const text = (await (await fetch(`${base}/api/text?mode=random`)).json()) as { text: string };
+    const text = await json<{ text: string }>(await fetch(`${base}/api/text?mode=random`));
     assert.ok(text.text.length > 0, "practice text still generated");
 
     const saveRes = await fetch(`${base}/api/session`, {
@@ -103,7 +104,7 @@ test("no keymap: /text and /session behave as v1.1 with the sentinel fingerprint
       body: JSON.stringify(payload()),
     });
     assert.equal(saveRes.status, 201);
-    const saved = (await saveRes.json()) as SessionRow;
+    const saved = await json<SessionRow>(saveRes);
     assert.equal(saved.layoutFingerprint, LAYOUT_FINGERPRINT, "session stamped with the sentinel");
   } finally {
     close();
@@ -116,7 +117,7 @@ test("with a keymap: /keymap returns the parsed layers", async () => {
   const { port } = fixturePort();
   const { close, base } = await startServer(port);
   try {
-    const km = (await (await fetch(`${base}/api/keymap`)).json()) as Keymap;
+    const km = await json<Keymap>(await fetch(`${base}/api/keymap`));
     assert.equal(km.layers.length, 4, "factory keymap has 4 layers");
     assert.deepEqual(
       km.layers.map((l) => l.name),
@@ -132,17 +133,17 @@ test("with a keymap: /layers lists names with drillable flags (Magic is not dril
   const { port } = fixturePort();
   const { close, base } = await startServer(port);
   try {
-    const layers = (await (await fetch(`${base}/api/layers`)).json()) as Array<{
+    const layers = await json<Array<{
       name: string;
       index: number;
       drillable: boolean;
-    }>;
+    }>>(await fetch(`${base}/api/layers`));
     assert.equal(layers.length, 4);
     const byName = new Map(layers.map((l) => [l.name, l]));
-    assert.equal(byName.get("Base")!.drillable, true, "Base binds letters → drillable");
-    assert.equal(byName.get("Lower")!.drillable, true, "Lower binds symbols/digits → drillable");
+    assert.equal(defined(byName.get("Base")).drillable, true, "Base binds letters → drillable");
+    assert.equal(defined(byName.get("Lower")).drillable, true, "Lower binds symbols/digits → drillable");
     assert.equal(
-      byName.get("Magic")!.drillable,
+      defined(byName.get("Magic")).drillable,
       false,
       "Magic is all bt/rgb/none → not drillable",
     );
@@ -155,16 +156,12 @@ test("with a keymap: layer drill returns non-empty text for a drillable layer, f
   const { port } = fixturePort();
   const { close, base } = await startServer(port);
   try {
-    const lower = (await (
-      await fetch(`${base}/api/drill?focus=layer&layer=Lower`)
-    ).json()) as { drillable: boolean; text: string; focus: string };
+    const lower = await json<{ drillable: boolean; text: string; focus: string }>(await fetch(`${base}/api/drill?focus=layer&layer=Lower`));
     assert.equal(lower.focus, "layer");
     assert.equal(lower.drillable, true);
     assert.ok(lower.text.length > 0, "drillable layer yields non-empty practice text");
 
-    const magic = (await (
-      await fetch(`${base}/api/drill?focus=layer&layer=Magic`)
-    ).json()) as { drillable: boolean; text: string; reason: string | null };
+    const magic = await json<{ drillable: boolean; text: string; reason: string | null }>(await fetch(`${base}/api/drill?focus=layer&layer=Magic`));
     assert.equal(magic.drillable, false);
     assert.equal(magic.text, "", "non-drillable layer is explicitly empty, not silently broken");
     assert.ok(magic.reason, "non-drillable layer carries a reason");
@@ -177,12 +174,12 @@ test("with a keymap: thumb drill scores space and surfaces guided modifier/layer
   const { port } = fixturePort();
   const { close, base } = await startServer(port);
   try {
-    const thumb = (await (await fetch(`${base}/api/drill?focus=thumb`)).json()) as {
+    const thumb = await json<{
       focus: string;
       drillable: boolean;
       text: string;
       guided: unknown[];
-    };
+    }>(await fetch(`${base}/api/drill?focus=thumb`));
     assert.equal(thumb.focus, "thumb");
     assert.equal(thumb.drillable, true, "Base thumb cluster binds SPACE → scorable");
     assert.ok(thumb.text.length > 0, "thumb drill yields non-empty targeted text");
@@ -220,15 +217,15 @@ test("with a keymap: a saved session is stamped with the minted fingerprint", as
       body: JSON.stringify(payload()),
     });
     assert.equal(saveRes.status, 201);
-    const saved = (await saveRes.json()) as SessionRow;
+    const saved = await json<SessionRow>(saveRes);
     assert.equal(saved.layoutFingerprint, minted, "session carries the active layout fingerprint");
 
     // index.ts registers the layout at boot/reload; simulate that and verify it lands.
-    upsertLayout(db, holder.getActiveKeymap()!, minted);
+    upsertLayout(db, defined(holder.getActiveKeymap()), minted);
     const layout = getLayout(db, minted);
     assert.ok(layout, "a layouts row exists for the active fingerprint");
-    assert.equal(layout!.layerCount, 4);
-    assert.equal(layout!.fingerprint, minted);
+    assert.equal(layout.layerCount, 4);
+    assert.equal(layout.fingerprint, minted);
   } finally {
     close();
   }
@@ -247,12 +244,12 @@ test("upsertLayout is idempotent by fingerprint (re-export under a new path upda
   upsertLayout(db, km, fp);
   upsertLayout(db, { ...km, sourcePath: "/keymaps/new-uuid.keymap", parsedAt: 2 }, fp);
 
-  const count = db.prepare("SELECT COUNT(*) AS n FROM layouts").get() as { n: number };
+  const count = defined(db.prepare<[], { n: number }>("SELECT COUNT(*) AS n FROM layouts").get());
   assert.equal(count.n, 1, "same fingerprint upserts one row, never duplicates");
 
-  const layout = getLayout(db, fp);
-  assert.equal(layout!.sourcePath, "/keymaps/new-uuid.keymap", "source_path refreshed");
-  assert.equal(layout!.parsedAt, 2);
+  const layout = defined(getLayout(db, fp));
+  assert.equal(layout.sourcePath, "/keymaps/new-uuid.keymap", "source_path refreshed");
+  assert.equal(layout.parsedAt, 2);
   db.close();
 });
 

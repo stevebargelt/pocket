@@ -6,11 +6,12 @@ import { dirname, join } from "node:path";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import express from "express";
-import type { AddressInfo } from "node:net";
 import { openDb } from "../src/server/db";
 import { seedCorpus } from "../src/server/corpus";
 import { createApiRouter } from "../src/server/routes";
 import type { SessionRow } from "../src/shared/types";
+import { portOf } from "./helpers/http";
+import { defined } from "./helpers/narrow";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -27,8 +28,7 @@ function startServer(): Promise<{ close: () => void; base: string }> {
   app.use("/api", createApiRouter(db));
   return new Promise((resolve) => {
     const server = app.listen(0, () => {
-      const port = (server.address() as AddressInfo).port;
-      resolve({ close: () => server.close(), base: `http://localhost:${port}` });
+      resolve({ close: () => server.close(), base: `http://localhost:${portOf(server)}` });
     });
   });
 }
@@ -198,7 +198,7 @@ test("API: session with targetSeconds=180 (3-minute option) is accepted and stor
       clientId: crypto.randomUUID(),
     });
     assert.equal(res.status, 201, "targetSeconds=180 must be accepted with HTTP 201");
-    const saved = (await res.json()) as SessionRow;
+    const saved: SessionRow = await res.json();
     assert.ok(saved.id > 0, "session row was persisted");
   } finally {
     close();
@@ -218,7 +218,7 @@ test("API: unlimited-mode session with targetSeconds=0 is accepted and stored", 
       clientId: crypto.randomUUID(),
     });
     assert.equal(res.status, 201, "targetSeconds=0 (unlimited) must be accepted with HTTP 201");
-    const saved = (await res.json()) as SessionRow;
+    const saved: SessionRow = await res.json();
     assert.ok(saved.id > 0, "session row was persisted");
     assert.equal(saved.targetSeconds, 0, "targetSeconds=0 must be stored and returned as 0");
   } finally {
@@ -240,18 +240,18 @@ test("API: GET /history returns targetSeconds=0 intact (no coercion to null/1/un
       clientId: crypto.randomUUID(),
     });
     assert.equal(postRes.status, 201, "unlimited session must be accepted");
-    const saved = (await postRes.json()) as SessionRow;
+    const saved: SessionRow = await postRes.json();
 
     // Read it back via history
     const histRes = await fetch(`${base}/api/history`);
     assert.equal(histRes.status, 200, "GET /history must respond 200");
-    const history = (await histRes.json()) as SessionRow[];
+    const history: SessionRow[] = await histRes.json();
     const entry = history.find((h) => h.id === saved.id);
     assert.ok(entry !== undefined, "the posted session must appear in history");
     assert.strictEqual(
-      entry!.targetSeconds,
+      defined(entry, "the saved session in history").targetSeconds,
       0,
-      `history must return targetSeconds as 0 (got: ${JSON.stringify(entry!.targetSeconds)})`,
+      `history must return targetSeconds as 0 (got: ${JSON.stringify(entry?.targetSeconds)})`,
     );
   } finally {
     close();
@@ -271,9 +271,9 @@ test("API: negative targetSeconds (-1) is rejected with 400", async () => {
       clientId: crypto.randomUUID(),
     });
     assert.equal(res.status, 400, "targetSeconds=-1 must be rejected with HTTP 400");
-    const body = (await res.json()) as { error?: string };
+    const body: { error?: string } = await res.json();
     assert.equal(typeof body.error, "string", "error must be a string");
-    assert.match(body.error as string, /targetSeconds/, "error must name the offending field");
+    assert.match(String(body.error), /targetSeconds/, "error must name the offending field");
   } finally {
     close();
   }

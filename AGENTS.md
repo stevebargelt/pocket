@@ -25,12 +25,13 @@ TypeScript, run directly with `tsx`; only the client is bundled. Node 24 from
 
 ## Commands
 
-Run from the repository root. CI runs the first four, in this order, on Ubuntu
+Run from the repository root. CI runs these five, in this order, on Ubuntu
 with Node from `.nvmrc`:
 
 ```bash
 npm ci              # install exactly from package-lock.json
 npm run typecheck   # tsc --noEmit over src/, test/, scripts/ and vite.config.ts
+npm run lint        # type-aware ESLint (eslint.config.js), every rule an error
 npm test            # tsx --test test/*.test.ts test/*.test.tsx (node:test)
 npm run build       # vite build -> dist/
 ```
@@ -39,8 +40,13 @@ npm run build       # vite build -> dist/
 - One test by name: `npx tsx --test --test-name-pattern="<regex>" test/ema.test.ts`.
 - If a `tsx` command fails with `EINVAL` on `listen ... .pipe`, `$TMPDIR` is too
   long for a macOS socket path; rerun with `TMPDIR=/tmp`.
-- There is no linter or formatter. `typecheck` (`strict`, `noUnusedLocals`,
-  `noUnusedParameters`) is the only static check.
+- Two static checks: `typecheck` (`strict`, `noUnusedLocals`,
+  `noUnusedParameters`) and `lint`, which forbids `any`, `as` (except
+  `as const`), `!`, floating or misused promises, throwing non-`Error`s and
+  non-exhaustive `switch`es over unions ([CODING_STANDARDS.md](CODING_STANDARDS.md)).
+  No `eslint-disable` and no baseline. In tests, narrow with `defined()` and
+  `instanceOf()` from `test/helpers/narrow.ts`; type SQLite rows with
+  `db.prepare<Params, Row>(sql)`. There is no formatter.
 - No tier needs an emulator, simulator or device. The UI tests run in jsdom inside
   `npm test`; `test/e2e.test.ts` starts the API on a random port against a temp
   database.
@@ -106,7 +112,7 @@ seeds untouched. See [data/PROVENANCE.md](data/PROVENANCE.md).
 ## What a merge to `main` does
 
 The only workflow is `.github/workflows/ci.yml` (check `CI / check`). A push to
-`main` runs the same `npm ci` → typecheck → test → build job as a pull request.
+`main` runs the same `npm ci` → typecheck → lint → test → build job as a pull request.
 Nothing is deployed, published or released: the app runs only on the user's own
 machine. Pull-request runs for the same branch cancel each other; `main` runs do
 not.

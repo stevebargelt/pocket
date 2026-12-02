@@ -92,7 +92,7 @@ function main(): void {
     if (!line.trim()) continue;
     let rec: Record;
     try {
-      rec = JSON.parse(line) as Record;
+      rec = JSON.parse(line);
     } catch {
       continue;
     }

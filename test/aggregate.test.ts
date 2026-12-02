@@ -1,6 +1,5 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { AddressInfo } from "node:net";
 import { createApp } from "../src/server/app";
 import { openDb } from "../src/server/db";
 import { saveSession } from "../src/server/sessions";
@@ -13,6 +12,8 @@ import type { KeymapPort } from "../src/server/routes";
 import { buildDrillPrompts } from "../src/shared/chords";
 import { LAYOUT_FINGERPRINT, WARMUP_SAMPLES } from "../src/shared/constants";
 import type { KeystrokeRecord, SessionPayload, ShortcutDrillRow } from "../src/shared/types";
+import { defined } from "./helpers/narrow";
+import { json, portOf } from "./helpers/http";
 
 function payloadFromText(text: string, startedAt: number): SessionPayload {
   const keystrokes: KeystrokeRecord[] = Array.from(text).map((c, i) => ({
@@ -36,17 +37,17 @@ function snapshot(db: ReturnType<typeof openDb>) {
   const round = (n: number) => Math.round(n * 1e9) / 1e9;
   const keys = (
     db
-      .prepare(
+      .prepare<[], { key: string; latency_ms_ema: number; error_rate_ema: number; samples: number }>(
         "SELECT key, latency_ms_ema, error_rate_ema, samples FROM key_stats ORDER BY key",
       )
-      .all() as Array<{ key: string; latency_ms_ema: number; error_rate_ema: number; samples: number }>
+      .all()
   ).map((r) => ({ ...r, latency_ms_ema: round(r.latency_ms_ema), error_rate_ema: round(r.error_rate_ema) }));
   const bigrams = (
     db
-      .prepare(
+      .prepare<[], { bigram: string; latency_ms_ema: number; error_rate_ema: number; samples: number }>(
         "SELECT bigram, latency_ms_ema, error_rate_ema, samples FROM bigram_stats ORDER BY bigram",
       )
-      .all() as Array<{ bigram: string; latency_ms_ema: number; error_rate_ema: number; samples: number }>
+      .all()
   ).map((r) => ({ ...r, latency_ms_ema: round(r.latency_ms_ema), error_rate_ema: round(r.error_rate_ema) }));
   return { keys, bigrams };
 }
@@ -80,8 +81,10 @@ test("session_key_stats has exactly one row per (session, key)", () => {
   const db = openDb(":memory:");
   const row = saveSession(db, payloadFromText("aabbcc", 5_000));
   const stats = db
-    .prepare("SELECT key, samples FROM session_key_stats WHERE session_id = ? ORDER BY key")
-    .all(row.id) as Array<{ key: string; samples: number }>;
+    .prepare<[number], { key: string; samples: number }>(
+      "SELECT key, samples FROM session_key_stats WHERE session_id = ? ORDER BY key",
+    )
+    .all(row.id);
   // expected keys: a, b, c -> 3 distinct rows; "aabbcc" => 2 samples each.
   assert.deepEqual(stats, [
     { key: "a", samples: 2 },
@@ -118,7 +121,7 @@ test("rebuild streams keystrokes: never calls .all() on a keystrokes query", () 
 
   const realPrepare = db.prepare.bind(db);
   let keystrokeStatements = 0;
-  (db as { prepare: typeof db.prepare }).prepare = ((sql: string) => {
+  Reflect.set(db, "prepare", (sql: string) => {
     const stmt = realPrepare(sql);
     if (sql.includes("FROM keystrokes")) {
       keystrokeStatements++;
@@ -127,10 +130,10 @@ test("rebuild streams keystrokes: never calls .all() on a keystrokes query", () 
       };
     }
     return stmt;
-  }) as typeof db.prepare;
+  });
 
   rebuildAggregatesFromKeystrokes(db, Date.now());
-  (db as { prepare: typeof db.prepare }).prepare = realPrepare;
+  Reflect.set(db, "prepare", realPrepare);
 
   assert.equal(keystrokeStatements, 2, "rebuild must stream the keystrokes of each of the two layouts");
   assert.deepEqual(snapshotByLayout(db), before);
@@ -147,12 +150,12 @@ test("readOrderedKeystrokes returns a lazy iterable of one layout's keystrokes i
 
   const expected = (
     db
-      .prepare(
+      .prepare<[string], { idx: number; expected_key: string; actual_key: string; latency_ms: number; correct: number }>(
         `SELECT k.idx, k.expected_key, k.actual_key, k.latency_ms, k.correct
          FROM keystrokes k JOIN sessions s ON s.id = k.session_id
          WHERE s.layout_fingerprint = ? ORDER BY k.id`,
       )
-      .all(LAYOUT_FINGERPRINT) as Array<{ idx: number; expected_key: string; actual_key: string; latency_ms: number; correct: number }>
+      .all(LAYOUT_FINGERPRINT)
   ).map((r) => ({
     index: r.idx,
     expectedChar: r.expected_key,
@@ -162,7 +165,7 @@ test("readOrderedKeystrokes returns a lazy iterable of one layout's keystrokes i
   }));
   const streamed = [...result];
   assert.ok(streamed.length > 0);
-  const total = (db.prepare("SELECT COUNT(*) AS n FROM keystrokes").get() as { n: number }).n;
+  const total = defined(db.prepare<[], { n: number }>("SELECT COUNT(*) AS n FROM keystrokes").get()).n;
   assert.ok(streamed.length < total, "the other layout's keystrokes must be excluded");
   assert.deepEqual(streamed, expected);
   db.close();
@@ -179,11 +182,11 @@ function snapshotByLayout(db: ReturnType<typeof openDb>) {
   const read = (table: "key_stats" | "bigram_stats", unit: "key" | "bigram") =>
     (
       db
-        .prepare(
+        .prepare<[], { fp: string; unit: string; latency_ms_ema: number; error_rate_ema: number; samples: number }>(
           `SELECT layout_fingerprint AS fp, ${unit} AS unit, latency_ms_ema, error_rate_ema, samples
            FROM ${table} ORDER BY layout_fingerprint, ${unit}`,
         )
-        .all() as Array<{ fp: string; unit: string; latency_ms_ema: number; error_rate_ema: number; samples: number }>
+        .all()
     ).map((r) => ({ ...r, latency_ms_ema: round(r.latency_ms_ema), error_rate_ema: round(r.error_rate_ema) }));
   return { keys: read("key_stats", "key"), bigrams: read("bigram_stats", "bigram") };
 }
@@ -210,7 +213,7 @@ async function postRebuild(db: ReturnType<typeof openDb>): Promise<void> {
     const s = app.listen(0, () => resolve(s));
   });
   try {
-    const { port } = server.address() as AddressInfo;
+    const port = portOf(server);
     const res = await fetch(`http://localhost:${port}/api/rebuild`, { method: "POST" });
     assert.equal(res.status, 200);
     assert.deepEqual(await res.json(), { ok: true });
@@ -268,7 +271,7 @@ async function withAppOnLayout(
     const s = app.listen(0, () => resolve(s));
   });
   try {
-    const { port } = server.address() as AddressInfo;
+    const port = portOf(server);
     await fn(`http://localhost:${port}`);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -297,14 +300,14 @@ test("shortcut drills never change typing stats, keystrokes or history; rebuild 
   seedTwoLayouts(db);
   const snapshot = snapshotByLayout(db);
   assert.deepEqual([...new Set(snapshot.keys.map((r) => r.fp))], [FP_A, FP_B]);
-  const keystrokeCount = () => (db.prepare("SELECT COUNT(*) AS n FROM keystrokes").get() as { n: number }).n;
+  const keystrokeCount = () => defined(db.prepare<[], { n: number }>("SELECT COUNT(*) AS n FROM keystrokes").get()).n;
   const keystrokesBefore = keystrokeCount();
 
   let historyBefore = 0;
   for (const [i, fp] of [FP_A, FP_B].entries()) {
     await withAppOnLayout(db, fp, async (base) => {
       if (i === 0) {
-        historyBefore = ((await (await fetch(`${base}/api/history`)).json()) as unknown[]).length;
+        historyBefore = (await json<unknown[]>(await fetch(`${base}/api/history`))).length;
       }
       for (const startedAt of [2_000_000 + i * 100_000, 2_050_000 + i * 100_000]) {
         const res = await fetch(`${base}/api/shortcut-drills`, {
@@ -313,14 +316,14 @@ test("shortcut drills never change typing stats, keystrokes or history; rebuild 
           body: JSON.stringify(drillPayload(startedAt)),
         });
         assert.equal(res.status, 201);
-        assert.equal(((await res.json()) as ShortcutDrillRow).layoutFingerprint, fp);
+        assert.equal((await json<ShortcutDrillRow>(res)).layoutFingerprint, fp);
       }
     });
   }
   assert.equal(historyBefore, 5, "fixture has five typing sessions");
 
   await withAppOnLayout(db, FP_A, async (base) => {
-    const drills = (await (await fetch(`${base}/api/shortcut-drills`)).json()) as ShortcutDrillRow[];
+    const drills = await json<ShortcutDrillRow[]>(await fetch(`${base}/api/shortcut-drills`));
     assert.deepEqual(
       drills.map((d) => d.layoutFingerprint),
       [FP_A, FP_A, FP_B, FP_B],
@@ -329,7 +332,7 @@ test("shortcut drills never change typing stats, keystrokes or history; rebuild 
 
     assert.deepEqual(snapshotByLayout(db), snapshot, "key_stats/bigram_stats untouched by drills");
     assert.equal(keystrokeCount(), keystrokesBefore, "no keystrokes written by drills");
-    const history = (await (await fetch(`${base}/api/history`)).json()) as unknown[];
+    const history = await json<unknown[]>(await fetch(`${base}/api/history`));
     assert.equal(history.length, historyBefore, "no sessions written by drills");
 
     const rebuild = await fetch(`${base}/api/rebuild`, { method: "POST" });

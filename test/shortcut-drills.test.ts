@@ -1,7 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import express from "express";
-import type { AddressInfo } from "node:net";
 import { openDb, type Db } from "../src/server/db";
 import { createApiRouter, type KeymapPort } from "../src/server/routes";
 import { DRILL_CHORDS } from "../src/shared/chords";
@@ -12,6 +11,8 @@ import {
   SHORTCUT_MAX_LATENCY_MS,
 } from "../src/shared/constants";
 import type { ShortcutDrillRow } from "../src/shared/types";
+import { portOf } from "./helpers/http";
+import { defined } from "./helpers/narrow";
 
 const FP = "fp-drill-layout";
 const PORT: KeymapPort = { getActiveKeymap: () => null, getActiveFingerprint: () => FP };
@@ -25,8 +26,7 @@ async function withServer(fn: (base: string, db: Db) => Promise<void>): Promise<
     const s = app.listen(0, () => resolve(s));
   });
   try {
-    const { port } = server.address() as AddressInfo;
-    await fn(`http://localhost:${port}`, db);
+    await fn(`http://localhost:${portOf(server)}`, db);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     db.close();
@@ -59,28 +59,31 @@ function validPayload(overrides: Record<string, unknown> = {}) {
 
 function attemptRows(db: Db) {
   return db
-    .prepare(
+    .prepare<
+      [],
+      {
+        drill_id: number;
+        idx: number;
+        expected_chord: string;
+        actual_chord: string;
+        latency_ms: number;
+        correct: number;
+      }
+    >(
       `SELECT drill_id, idx, expected_chord, actual_chord, latency_ms, correct
        FROM shortcut_attempts ORDER BY drill_id, idx`,
     )
-    .all() as Array<{
-    drill_id: number;
-    idx: number;
-    expected_chord: string;
-    actual_chord: string;
-    latency_ms: number;
-    correct: number;
-  }>;
+    .all();
 }
 
 const count = (db: Db, table: "shortcut_drills" | "shortcut_attempts") =>
-  (db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
+  defined(db.prepare<[], { n: number }>(`SELECT COUNT(*) AS n FROM ${table}`).get()).n;
 
 test("POST /api/shortcut-drills -> 201; stored attempts carry the server-computed correct and rounded latency", async () => {
   await withServer(async (base, db) => {
     const res = await post(base, validPayload());
     assert.equal(res.status, 201);
-    const drill = (await res.json()) as ShortcutDrillRow;
+    const drill: ShortcutDrillRow = await res.json();
     assert.ok(drill.id > 0);
     assert.equal(drill.startedAt, 1_000);
     assert.equal(drill.endedAt, 61_000);
@@ -106,7 +109,7 @@ test("POST /api/shortcut-drills: replaying the same clientId -> 200 with the exi
     const payload = validPayload();
     const first = await post(base, payload);
     assert.equal(first.status, 201);
-    const created = (await first.json()) as ShortcutDrillRow;
+    const created: ShortcutDrillRow = await first.json();
     const drillsBefore = count(db, "shortcut_drills");
     const attemptsBefore = count(db, "shortcut_attempts");
 
@@ -132,7 +135,7 @@ test("GET /api/shortcut-drills returns drills oldest first with per-chord summar
 
     const res = await fetch(`${base}/api/shortcut-drills`);
     assert.equal(res.status, 200);
-    const drills = (await res.json()) as ShortcutDrillRow[];
+    const drills: ShortcutDrillRow[] = await res.json();
     assert.equal(drills.length, 2);
     assert.deepEqual(
       drills.map((d) => d.startedAt),
@@ -172,7 +175,7 @@ test("GET /api/shortcut-drills returns drills oldest first with per-chord summar
       accuracy: 0,
       meanCorrectLatencyMs: null,
     });
-    assert.equal(by.get("cmd+v")!.attempts, 0);
+    assert.equal(defined(by.get("cmd+v")).attempts, 0);
   });
 });
 
@@ -231,7 +234,7 @@ for (const [name, overrides, message] of INVALID) {
     await withServer(async (base, db) => {
       const res = await post(base, validPayload(overrides));
       assert.equal(res.status, 400);
-      const body = (await res.json()) as { error: string };
+      const body: { error: string } = await res.json();
       assert.match(body.error, message);
       assert.equal(count(db, "shortcut_drills"), 0, "nothing stored on a rejected payload");
       assert.equal(count(db, "shortcut_attempts"), 0);

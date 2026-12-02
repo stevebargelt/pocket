@@ -1,7 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import express from "express";
-import type { AddressInfo } from "node:net";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,6 +9,7 @@ import { seedCorpus } from "../src/server/corpus";
 import { createApiRouter } from "../src/server/routes";
 import { MAX_KEYSTROKE_LATENCY_MS, SESSION_MAX_DURATION_MS } from "../src/shared/constants";
 import type { SessionRow } from "../src/shared/types";
+import { portOf } from "./helpers/http";
 
 function startServer(): Promise<{ close: () => void; base: string }> {
   const dir = mkdtempSync(join(tmpdir(), "pocket-validation-"));
@@ -20,8 +20,7 @@ function startServer(): Promise<{ close: () => void; base: string }> {
   app.use("/api", createApiRouter(db));
   return new Promise((resolve) => {
     const server = app.listen(0, () => {
-      const port = (server.address() as AddressInfo).port;
-      resolve({ close: () => server.close(), base: `http://localhost:${port}` });
+      resolve({ close: () => server.close(), base: `http://localhost:${portOf(server)}` });
     });
   });
 }
@@ -88,10 +87,10 @@ test("POST /session rejects malformed payloads with a 400 naming the offending f
     for (const c of INVALID_CASES) {
       const res = await postSession(base, c.body);
       assert.equal(res.status, 400, `${c.name} should be rejected with 400`);
-      const body = (await res.json()) as { error?: unknown };
+      const body: { error?: unknown } = await res.json();
       assert.equal(typeof body.error, "string", `${c.name} should return an error string`);
       assert.match(
-        body.error as string,
+        String(body.error),
         c.field,
         `${c.name} error should name the offending field (got: ${String(body.error)})`,
       );
@@ -106,7 +105,7 @@ test("POST /session accepts a well-formed payload with 201", async () => {
   try {
     const res = await postSession(base, payload());
     assert.equal(res.status, 201);
-    const saved = (await res.json()) as SessionRow;
+    const saved: SessionRow = await res.json();
     assert.ok(saved.id > 0, "a row was persisted");
   } finally {
     close();
