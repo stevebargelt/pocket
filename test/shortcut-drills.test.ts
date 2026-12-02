@@ -11,6 +11,7 @@ import {
   SHORTCUT_MAX_LATENCY_MS,
 } from "../src/shared/constants";
 import type { ShortcutDrillRow } from "../src/shared/types";
+import { portOf } from "./helpers/http";
 import { defined } from "./helpers/narrow";
 
 const FP = "fp-drill-layout";
@@ -25,10 +26,7 @@ async function withServer(fn: (base: string, db: Db) => Promise<void>): Promise<
     const s = app.listen(0, () => resolve(s));
   });
   try {
-    const address = server.address();
-    assert.ok(address !== null && typeof address === "object", "server listens on a TCP port");
-    const { port } = address;
-    await fn(`http://localhost:${port}`, db);
+    await fn(`http://localhost:${portOf(server)}`, db);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     db.close();

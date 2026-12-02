@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createApp } from "../src/server/app";
 import { openDb, type Db } from "../src/server/db";
 import type { KeystrokeRecord, SessionRow } from "../src/shared/types";
+import { portOf } from "./helpers/http";
 import { defined } from "./helpers/narrow";
 
 async function withServer(fn: (base: string, db: Db) => Promise<void>): Promise<void> {
@@ -12,10 +13,7 @@ async function withServer(fn: (base: string, db: Db) => Promise<void>): Promise<
     const s = app.listen(0, () => resolve(s));
   });
   try {
-    const address = server.address();
-    assert.ok(address !== null && typeof address === "object", "server listens on a TCP port");
-    const { port } = address;
-    await fn(`http://localhost:${port}`, db);
+    await fn(`http://localhost:${portOf(server)}`, db);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     db.close();

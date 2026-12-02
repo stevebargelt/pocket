@@ -9,6 +9,7 @@ import { seedCorpus } from "../src/server/corpus";
 import { createApiRouter } from "../src/server/routes";
 import { MAX_KEYSTROKE_LATENCY_MS, SESSION_MAX_DURATION_MS } from "../src/shared/constants";
 import type { SessionRow } from "../src/shared/types";
+import { portOf } from "./helpers/http";
 
 function startServer(): Promise<{ close: () => void; base: string }> {
   const dir = mkdtempSync(join(tmpdir(), "pocket-validation-"));
@@ -19,10 +20,7 @@ function startServer(): Promise<{ close: () => void; base: string }> {
   app.use("/api", createApiRouter(db));
   return new Promise((resolve) => {
     const server = app.listen(0, () => {
-      const address = server.address();
-      assert.ok(address !== null && typeof address === "object", "server listens on a TCP port");
-      const { port } = address;
-      resolve({ close: () => server.close(), base: `http://localhost:${port}` });
+      resolve({ close: () => server.close(), base: `http://localhost:${portOf(server)}` });
     });
   });
 }

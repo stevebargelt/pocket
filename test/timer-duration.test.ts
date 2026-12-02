@@ -10,6 +10,7 @@ import { openDb } from "../src/server/db";
 import { seedCorpus } from "../src/server/corpus";
 import { createApiRouter } from "../src/server/routes";
 import type { SessionRow } from "../src/shared/types";
+import { portOf } from "./helpers/http";
 import { defined } from "./helpers/narrow";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -27,10 +28,7 @@ function startServer(): Promise<{ close: () => void; base: string }> {
   app.use("/api", createApiRouter(db));
   return new Promise((resolve) => {
     const server = app.listen(0, () => {
-      const address = server.address();
-      assert.ok(address !== null && typeof address === "object", "server listens on a TCP port");
-      const { port } = address;
-      resolve({ close: () => server.close(), base: `http://localhost:${port}` });
+      resolve({ close: () => server.close(), base: `http://localhost:${portOf(server)}` });
     });
   });
 }
