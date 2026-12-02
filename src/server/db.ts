@@ -22,7 +22,7 @@ export function setUserVersion(db: Db, version: number): void {
 
 /** Forward-only migration runner gated by PRAGMA user_version. */
 export function runMigrations(db: Db): void {
-  const current = db.pragma("user_version", { simple: true }) as number;
+  const current = Number(db.pragma("user_version", { simple: true }));
   const files = readdirSync(MIGRATIONS_DIR)
     .filter((f) => /^\d+_.*\.sql$/.test(f))
     .sort();

@@ -30,10 +30,10 @@ export function computeSessionKeyStats(keystrokes: KeystrokeRecord[]): SessionKe
 
 function loadFoldMap(db: Db, kind: StatKind, fp: string): Map<string, FoldStat> {
   const rows = db
-    .prepare(
+    .prepare<[string], { unit: string; latency_ms_ema: number; error_rate_ema: number; samples: number }>(
       `SELECT ${STAT_TABLES[kind].unitCol} AS unit, latency_ms_ema, error_rate_ema, samples FROM ${STAT_TABLES[kind].table} WHERE layout_fingerprint = ?`,
     )
-    .all(fp) as Array<{ unit: string; latency_ms_ema: number; error_rate_ema: number; samples: number }>;
+    .all(fp);
   const map = new Map<string, FoldStat>();
   for (const r of rows) {
     map.set(r.unit, { latencyMsEma: r.latency_ms_ema, errorRateEma: r.error_rate_ema, samples: r.samples });
@@ -72,19 +72,16 @@ function writeFoldMap(
  */
 export function* readOrderedKeystrokes(db: Db, fp: string): Generator<KeystrokeRecord> {
   const rows = db
-    .prepare(
+    .prepare<
+      [string],
+      { idx: number; expected_key: string; actual_key: string; latency_ms: number; correct: number }
+    >(
       `SELECT k.idx, k.expected_key, k.actual_key, k.latency_ms, k.correct
        FROM keystrokes k JOIN sessions s ON s.id = k.session_id
        WHERE s.layout_fingerprint = ?
        ORDER BY k.id`,
     )
-    .iterate(fp) as IterableIterator<{
-    idx: number;
-    expected_key: string;
-    actual_key: string;
-    latency_ms: number;
-    correct: number;
-  }>;
+    .iterate(fp);
   for (const r of rows) {
     yield {
       index: r.idx,
@@ -144,8 +141,8 @@ export function rebuildAggregatesFromKeystrokes(db: Db, now: number = Date.now()
   const rebuild = db.transaction(() => {
     const fps = (
       db
-        .prepare("SELECT DISTINCT layout_fingerprint AS fp FROM sessions ORDER BY layout_fingerprint")
-        .all() as Array<{ fp: string }>
+        .prepare<[], { fp: string }>("SELECT DISTINCT layout_fingerprint AS fp FROM sessions ORDER BY layout_fingerprint")
+        .all()
     ).map((r) => r.fp);
     const folded = new Map(fps.map((fp) => [fp, foldKeystrokes(readOrderedKeystrokes(db, fp), EMA_ALPHA)]));
     db.prepare("DELETE FROM key_stats").run();

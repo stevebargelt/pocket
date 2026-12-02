@@ -201,8 +201,10 @@ test("scanner finds the real non-SQL templates in routes.ts and does not flag th
 
 test("setUserVersion rejects anything but a non-negative safe integer", () => {
   const db = new Database(":memory:");
-  for (const bad of [-1, 1.5, Number.NaN, "3; DROP TABLE x" as unknown as number]) {
-    assert.throws(() => setUserVersion(db, bad), /non-negative safe integer/, `should reject ${String(bad)}`);
+  const bads: unknown[] = [-1, 1.5, Number.NaN, "3; DROP TABLE x"];
+  for (const bad of bads) {
+    // Reflect.apply passes the string past the `number` parameter, as untyped JS could.
+    assert.throws(() => Reflect.apply(setUserVersion, undefined, [db, bad]), /non-negative safe integer/, `should reject ${String(bad)}`);
   }
   assert.equal(db.pragma("user_version", { simple: true }), 0);
   db.close();

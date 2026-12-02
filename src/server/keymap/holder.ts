@@ -199,8 +199,7 @@ export function initKeymapHolder(opts: KeymapHolderOptions = {}): KeymapHolder {
 
 /** The process-wide holder, lazily created from the environment on first use. */
 export function getKeymapHolder(): KeymapHolder {
-  if (!singleton) initKeymapHolder();
-  return singleton!;
+  return singleton ?? initKeymapHolder();
 }
 
 /** Tear down the singleton (tests). */

@@ -208,9 +208,9 @@ test("thumb drill classifies layer-toggle thumb keys as guided layer items", () 
   const drill = generateThumbDrill(custom, "Base");
   const moKey = drill.keys.find((k) => k.index === 52);
   assert.ok(moKey);
-  assert.equal(moKey!.class, "layer");
-  assert.equal(moKey!.scored, false);
-  assert.match(moKey!.glyph, /mo 1/);
+  assert.equal(moKey.class, "layer");
+  assert.equal(moKey.scored, false);
+  assert.match(moKey.glyph, /mo 1/);
 });
 
 test("thumb drill flags a cluster with no scorable outcomes", () => {
@@ -221,7 +221,7 @@ test("thumb drill flags a cluster with no scorable outcomes", () => {
       {
         name: "Base",
         bindings: BASE.map((b, i) =>
-          THUMB_INDICES.includes(i as (typeof THUMB_INDICES)[number])
+          THUMB_INDICES.some((t) => t === i)
             ? { behavior: "kp", params: ["LSHFT"] }
             : b,
         ),

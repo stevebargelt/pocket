@@ -45,11 +45,11 @@ export function upsertLayout(db: Db, keymap: Keymap, fingerprint: string): void 
 /** Read a single registered layout by fingerprint, or null when absent. */
 export function getLayout(db: Db, fingerprint: string): LayoutRow | null {
   const row = db
-    .prepare(
+    .prepare<[string], LayoutRow>(
       `SELECT fingerprint, source_path AS sourcePath, parsed_at AS parsedAt,
               layer_count AS layerCount, json_blob AS jsonBlob
        FROM layouts WHERE fingerprint = ?`,
     )
-    .get(fingerprint) as LayoutRow | undefined;
+    .get(fingerprint);
   return row ?? null;
 }

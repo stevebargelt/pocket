@@ -371,7 +371,7 @@ export default function App({
               <div className="space-y-8">
                 <ContextPicker value={selectedContext} onChange={onContextChange} />
                 <RecommenderCard
-                  onStart={handleStart}
+                  onStart={(m) => void handleStart(m)}
                   context={selectedContext}
                   headerExtra={showToggle ? (
                     <label

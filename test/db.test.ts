@@ -7,6 +7,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { openDb } from "../src/server/db";
 import { LAYOUT_FINGERPRINT } from "../src/shared/constants";
+import { defined } from "./helpers/narrow";
 
 const MIGRATIONS_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "../migrations");
 
@@ -24,9 +25,9 @@ const EXPECTED_TABLES = [
 
 function tables(db: ReturnType<typeof openDb>): string[] {
   return db
-    .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")
+    .prepare<[], { name: string }>("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")
     .all()
-    .map((r) => (r as { name: string }).name);
+    .map((r) => r.name);
 }
 
 test("fresh DB applies 001..005 and creates all expected tables", () => {
@@ -42,9 +43,8 @@ test("fresh DB applies 001..005 and creates all expected tables", () => {
 test("002 adds a layouts table matching PRD §7 (fingerprint PK, source_path, parsed_at, layer_count, json_blob)", () => {
   const db = openDb(":memory:");
   const cols = db
-    .prepare("PRAGMA table_info(layouts)")
-    .all()
-    .map((c) => c as { name: string; type: string; notnull: number; pk: number });
+    .prepare<[], { name: string; type: string; notnull: number; pk: number }>("PRAGMA table_info(layouts)")
+    .all();
 
   const byName = new Map(cols.map((c) => [c.name, c]));
   assert.deepEqual(
@@ -53,14 +53,14 @@ test("002 adds a layouts table matching PRD §7 (fingerprint PK, source_path, pa
   );
 
   // fingerprint is the content-hash primary key (layout identity, not the file).
-  assert.equal(byName.get("fingerprint")!.pk, 1);
-  assert.equal(byName.get("fingerprint")!.type, "TEXT");
+  assert.equal(defined(byName.get("fingerprint")).pk, 1);
+  assert.equal(defined(byName.get("fingerprint")).type, "TEXT");
 
   // parsed_at / layer_count / json_blob are NOT NULL; source_path is nullable.
-  assert.equal(byName.get("parsed_at")!.notnull, 1);
-  assert.equal(byName.get("layer_count")!.notnull, 1);
-  assert.equal(byName.get("json_blob")!.notnull, 1);
-  assert.equal(byName.get("source_path")!.notnull, 0);
+  assert.equal(defined(byName.get("parsed_at")).notnull, 1);
+  assert.equal(defined(byName.get("layer_count")).notnull, 1);
+  assert.equal(defined(byName.get("json_blob")).notnull, 1);
+  assert.equal(defined(byName.get("source_path")).notnull, 0);
 
   db.close();
 });
@@ -77,7 +77,7 @@ test("re-opening a DB file is idempotent (migrations gated by user_version)", ()
 
   const db2 = openDb(path); // must not re-run 001..005 (would error on CREATE TABLE)
   assert.equal(db2.pragma("user_version", { simple: true }), 5);
-  const count = db2.prepare("SELECT COUNT(*) AS n FROM corpus_items").get() as { n: number };
+  const count = defined(db2.prepare<[], { n: number }>("SELECT COUNT(*) AS n FROM corpus_items").get());
   assert.equal(count.n, 1, "data survives re-open; schema not recreated");
   db2.close();
 });
@@ -92,7 +92,10 @@ function openV2Db(path: string): Database.Database {
 }
 
 function statColumns(db: ReturnType<typeof openDb>, table: string): string[] {
-  return (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name);
+  return db
+    .prepare<[], { name: string }>(`PRAGMA table_info(${table})`)
+    .all()
+    .map((c) => c.name);
 }
 
 test("003 renames speed_ema -> latency_ms_ema on both stat tables (runner then continues to 005)", () => {
@@ -121,16 +124,24 @@ test("003 renames speed_ema -> latency_ms_ema on both stat tables (runner then c
   }
 
   // RENAME COLUMN is lossless: the user's prior values survive intact.
-  const k = db
-    .prepare("SELECT latency_ms_ema, error_rate_ema, samples FROM key_stats WHERE key = 'a'")
-    .get() as { latency_ms_ema: number; error_rate_ema: number; samples: number };
+  const k = defined(
+    db
+      .prepare<[], { latency_ms_ema: number; error_rate_ema: number; samples: number }>(
+        "SELECT latency_ms_ema, error_rate_ema, samples FROM key_stats WHERE key = 'a'",
+      )
+      .get(),
+  );
   assert.equal(k.latency_ms_ema, 123.5);
   assert.equal(k.error_rate_ema, 0.1);
   assert.equal(k.samples, 42);
 
-  const b = db
-    .prepare("SELECT latency_ms_ema, samples FROM bigram_stats WHERE bigram = 'th'")
-    .get() as { latency_ms_ema: number; samples: number };
+  const b = defined(
+    db
+      .prepare<[], { latency_ms_ema: number; samples: number }>(
+        "SELECT latency_ms_ema, samples FROM bigram_stats WHERE bigram = 'th'",
+      )
+      .get(),
+  );
   assert.equal(b.latency_ms_ema, 200);
   assert.equal(b.samples, 20);
 
@@ -156,17 +167,16 @@ test("004 adds a nullable sessions.client_id; existing v3 sessions migrate with 
   const v3 = openV3Db(path);
   v3.prepare(INSERT_SESSION_V3).run(0, 60_000, LAYOUT_FINGERPRINT);
   v3.prepare(INSERT_SESSION_V3).run(100_000, 160_000, LAYOUT_FINGERPRINT);
-  assert.ok(!statColumns(v3 as ReturnType<typeof openDb>, "sessions").includes("client_id"));
+  assert.ok(!statColumns(v3, "sessions").includes("client_id"));
   v3.close();
 
   const db = openDb(path);
   assert.equal(db.pragma("user_version", { simple: true }), 5);
   assert.ok(statColumns(db, "sessions").includes("client_id"), "sessions has client_id after 004");
 
-  const rows = db.prepare("SELECT id, client_id FROM sessions ORDER BY id").all() as Array<{
-    id: number;
-    client_id: string | null;
-  }>;
+  const rows = db
+    .prepare<[], { id: number; client_id: string | null }>("SELECT id, client_id FROM sessions ORDER BY id")
+    .all();
   assert.equal(rows.length, 2, "existing sessions survive the migration");
   for (const r of rows) assert.equal(r.client_id, null, `session ${r.id} keeps client_id NULL`);
   db.close();
@@ -187,9 +197,13 @@ test("004 unique index: duplicate non-null client_id is rejected, multiple NULLs
   insert.run(LAYOUT_FINGERPRINT, id);
   assert.throws(() => insert.run(LAYOUT_FINGERPRINT, id), /UNIQUE constraint failed: sessions\.client_id/);
 
-  const counts = db
-    .prepare("SELECT SUM(client_id IS NULL) AS nulls, SUM(client_id IS NOT NULL) AS ids FROM sessions")
-    .get() as { nulls: number; ids: number };
+  const counts = defined(
+    db
+      .prepare<[], { nulls: number; ids: number }>(
+        "SELECT SUM(client_id IS NULL) AS nulls, SUM(client_id IS NOT NULL) AS ids FROM sessions",
+      )
+      .get(),
+  );
   assert.equal(counts.nulls, 2, "two NULL client_id rows coexist");
   assert.equal(counts.ids, 1, "the duplicate non-null client_id was not inserted");
   db.close();
@@ -240,7 +254,7 @@ test("005 is additive: adds shortcut_drills/shortcut_attempts and leaves every v
     );
   const before = dump(v4);
   assert.equal(v4.pragma("user_version", { simple: true }), 4);
-  assert.ok(!tables(v4 as ReturnType<typeof openDb>).includes("shortcut_drills"));
+  assert.ok(!tables(v4).includes("shortcut_drills"));
   v4.close();
 
   const db = openDb(path);

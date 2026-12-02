@@ -131,9 +131,10 @@ function TypingHistory({ keymap }: { keymap: Keymap | null }) {
 
   // Filter options are only the contexts the user has actually practiced, so a
   // selected filter always has at least one session.
+  const all = history;
   function selectFilter(f: Filter) {
     setFilter(f);
-    const next = f === "all" ? history! : history!.filter((h) => h.context === f);
+    const next = f === "all" ? all : all.filter((h) => h.context === f);
     setIdx(Math.max(0, next.length - 1));
   }
 
