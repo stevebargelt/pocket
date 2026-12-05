@@ -1,6 +1,7 @@
 // jsdom tests for the accessibility pass (#21): ARIA state, heading, and a heat
 // map that carries its values without colour.
 import { flush, mockFetch } from "./helpers/dom";
+import { instanceOf } from "./helpers/narrow";
 
 import { after, afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
@@ -105,15 +106,20 @@ test("history heat-map stepper buttons have accessible names", async () => {
     keyStats: [],
   });
   // The trend chart measures its container; jsdom has no ResizeObserver.
-  const g = globalThis as { ResizeObserver?: unknown };
-  const hadRO = "ResizeObserver" in g;
-  g.ResizeObserver ??= class {
-    observe(): void {}
-    unobserve(): void {}
-    disconnect(): void {}
-  };
+  const hadRO = Reflect.get(globalThis, "ResizeObserver") !== undefined;
+  if (!hadRO) {
+    Reflect.set(
+      globalThis,
+      "ResizeObserver",
+      class {
+        observe(): void {}
+        unobserve(): void {}
+        disconnect(): void {}
+      },
+    );
+  }
   after(() => {
-    if (!hadRO) delete g.ResizeObserver;
+    if (!hadRO) Reflect.deleteProperty(globalThis, "ResizeObserver");
   });
   mockFetch({
     "GET /api/history": [session(1), session(2)],
@@ -121,8 +127,8 @@ test("history heat-map stepper buttons have accessible names", async () => {
   });
   render(<HistoryView keymap={null} />);
   await flush();
-  const prev = screen.getByRole("button", { name: "previous session" }) as HTMLButtonElement;
-  const next = screen.getByRole("button", { name: "next session" }) as HTMLButtonElement;
+  const prev = instanceOf(screen.getByRole("button", { name: "previous session" }), HTMLButtonElement);
+  const next = instanceOf(screen.getByRole("button", { name: "next session" }), HTMLButtonElement);
   assert.equal(prev.disabled, false);
   assert.equal(next.disabled, true);
   fireEvent.click(prev);

@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { parseKeymap, parseKeymapFile } from "../src/server/keymap/parser";
 import { keycodeToChar, keycodeToGlyph, macModGlyph } from "../src/server/keymap/keycodes";
 import { KEY_COUNT } from "../src/server/keymap/types";
+import { defined } from "./helpers/narrow";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const FACTORY = resolve(HERE, "fixtures/keymaps/factory.keymap");
@@ -27,16 +28,16 @@ test("&kp resolves letters, mac modifiers and shifted symbols", () => {
   const base = km.layers[0];
   const lower = km.layers[1];
 
-  const q = base.bindings.find((b) => b.raw === "&kp Q")!;
+  const q = defined(base.bindings.find((b) => b.raw === "&kp Q"));
   assert.equal(q.known, true);
   assert.equal(q.char, "q");
   assert.equal(q.glyph, "Q");
 
-  const lgui = base.bindings.find((b) => b.raw === "&kp LGUI")!;
+  const lgui = defined(base.bindings.find((b) => b.raw === "&kp LGUI"));
   assert.equal(lgui.char, null, "modifiers type nothing");
   assert.equal(lgui.glyph, "⌘");
 
-  const ls9 = lower.bindings.find((b) => b.raw === "&kp LS(N9)")!;
+  const ls9 = defined(lower.bindings.find((b) => b.raw === "&kp LS(N9)"));
   assert.equal(ls9.char, "(");
   assert.equal(ls9.glyph, "(");
 });
@@ -45,16 +46,16 @@ test("&trans / &to interpreted; unknown behaviors survive as raw tokens", () => 
   const km = parseKeymapFile(FACTORY);
   const lower = km.layers[1];
 
-  const trans = lower.bindings.find((b) => b.behavior === "trans")!;
+  const trans = defined(lower.bindings.find((b) => b.behavior === "trans"));
   assert.equal(trans.known, true);
   assert.equal(trans.char, null);
 
-  const to = lower.bindings.find((b) => b.behavior === "to")!;
+  const to = defined(lower.bindings.find((b) => b.behavior === "to"));
   assert.equal(to.known, true);
   assert.equal(to.params[0], "0");
 
   // &magic is a custom hold-tap — unknown to us; must passthrough as raw, not crash.
-  const magic = km.layers[0].bindings.find((b) => b.behavior === "magic")!;
+  const magic = defined(km.layers[0].bindings.find((b) => b.behavior === "magic"));
   assert.equal(magic.known, false);
   assert.equal(magic.char, null);
   assert.ok(magic.raw.startsWith("&magic"));

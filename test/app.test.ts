@@ -1,11 +1,11 @@
 import { test, mock } from "node:test";
 import assert from "node:assert/strict";
-import type { AddressInfo } from "node:net";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp, type CreateAppOptions } from "../src/server/app";
 import { openDb, type Db } from "../src/server/db";
+import { json, portOf } from "./helpers/http";
 
 async function withServer(
   opts: CreateAppOptions,
@@ -17,7 +17,7 @@ async function withServer(
     const s = app.listen(0, () => resolve(s));
   });
   try {
-    const { port } = server.address() as AddressInfo;
+    const port = portOf(server);
     await fn(`http://localhost:${port}`);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -87,7 +87,7 @@ test("createApp: malformed JSON body returns a JSON 400", async () => {
     });
     assert.equal(res.status, 400);
     assert.match(res.headers.get("content-type") ?? "", /application\/json/);
-    const body = (await res.json()) as { error?: unknown };
+    const body = await json<{ error?: unknown }>(res);
     assert.equal(typeof body.error, "string");
   });
 });

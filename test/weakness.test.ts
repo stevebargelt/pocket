@@ -5,6 +5,7 @@ import { rankWeakest } from "../src/server/weakness";
 import { buildRecommendation } from "../src/server/recommender";
 import { LAYOUT_FINGERPRINT } from "../src/shared/constants";
 import type { StatRow } from "../src/shared/types";
+import { defined } from "./helpers/narrow";
 
 function insertKey(db: ReturnType<typeof openDb>, key: string, latency: number, err: number, samples: number) {
   db.prepare(
@@ -29,8 +30,8 @@ test("rankWeakest: gates by samples and ranks slowest+most-error first", () => {
   assert.equal(ranked[0].unit, "b", "weakest first");
   assert.ok(!ranked.some((r) => r.unit === "d"));
   // relative slowness sign matches direction vs the mean.
-  assert.ok(ranked.find((r) => r.unit === "b")!.relativeSlowness > 0);
-  assert.ok(ranked.find((r) => r.unit === "a")!.relativeSlowness < 0);
+  assert.ok(defined(ranked.find((r) => r.unit === "b")).relativeSlowness > 0);
+  assert.ok(defined(ranked.find((r) => r.unit === "a")).relativeSlowness < 0);
 });
 
 test("rankWeakest: empty when nothing crosses the gate", () => {

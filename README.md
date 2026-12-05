@@ -48,6 +48,7 @@ In dev, the Vite server proxies `/api/*` to the Express server.
 | `npm run curate:code` | Regenerate the code seeds from local OSS checkouts (see PROVENANCE) |
 | `npm test` | Run the unit, API, e2e and jsdom UI tests (`test/*.test.ts`, `test/*.test.tsx`) |
 | `npm run typecheck` | `tsc --noEmit` |
+| `npm run lint` | Type-aware ESLint; the rules are listed in [CODING_STANDARDS.md](CODING_STANDARDS.md) |
 
 ### Checks
 
@@ -57,6 +58,7 @@ the 24 line. Run these before opening a pull request:
 ```bash
 npm ci
 npm run typecheck
+npm run lint
 npm test
 npm run build
 ```

@@ -194,7 +194,7 @@ export function generateThumbDrill(
   if (keys.length === 0) return flagged("keymap has no thumb-cluster bindings");
 
   const guided = keys.filter((k) => !k.scored);
-  const typedChars = Array.from(new Set(keys.filter((k) => k.char !== null).map((k) => k.char!)));
+  const typedChars = Array.from(new Set(keys.flatMap((k) => (k.char === null ? [] : [k.char]))));
   if (typedChars.length === 0) {
     return flagged("no typeable thumb keys to score (all modifiers/layers)", keys);
   }

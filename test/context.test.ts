@@ -1,7 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import express from "express";
-import type { AddressInfo } from "node:net";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,6 +11,8 @@ import { createApiRouter } from "../src/server/routes";
 import type { GeneratedText } from "../src/server/generator";
 import { LAYOUT_FINGERPRINT } from "../src/shared/constants";
 import type { KeystrokeRecord, SessionPayload, SessionRow } from "../src/shared/types";
+import { defined } from "./helpers/narrow";
+import { json, portOf } from "./helpers/http";
 
 // Self-contained fixture corpora: these tests insert exactly the rows they
 // assert on rather than calling seedCorpus, so they stay deterministic
@@ -59,7 +60,7 @@ function startServer(): Promise<{ close: () => void; base: string; db: Db }> {
   app.use("/api", createApiRouter(db));
   return new Promise((resolve) => {
     const server = app.listen(0, () => {
-      const port = (server.address() as AddressInfo).port;
+      const port = portOf(server);
       resolve({ close: () => server.close(), base: `http://localhost:${port}`, db });
     });
   });
@@ -86,9 +87,9 @@ test("saveSession tags the session with the payload's context", () => {
   const db = openDb(":memory:");
   const row = saveSession(db, payload({ context: "cli" }));
   assert.equal(row.context, "cli");
-  const stored = db.prepare("SELECT context FROM sessions WHERE id = ?").get(row.id) as {
-    context: string;
-  };
+  const stored = defined(
+    db.prepare<[number], { context: string }>("SELECT context FROM sessions WHERE id = ?").get(row.id),
+  );
   assert.equal(stored.context, "cli");
   db.close();
 });
@@ -108,7 +109,7 @@ test("POST /session with an unknown context returns 400", async () => {
     const res = await fetch(`${base}/api/session`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload({ context: "bogus" as never })),
+      body: JSON.stringify({ ...payload(), context: "bogus" }),
     });
     assert.equal(res.status, 400);
   } finally {
@@ -125,10 +126,10 @@ test("POST /session with a valid context persists it and history reflects it", a
       body: JSON.stringify(payload({ context: "cli" })),
     });
     assert.equal(res.status, 201);
-    const saved = (await res.json()) as SessionRow;
+    const saved = await json<SessionRow>(res);
     assert.equal(saved.context, "cli");
 
-    const history = (await (await fetch(`${base}/api/history`)).json()) as SessionRow[];
+    const history = await json<SessionRow[]>(await fetch(`${base}/api/history`));
     assert.equal(history.length, 1);
     assert.equal(history[0].context, "cli");
   } finally {
@@ -139,9 +140,7 @@ test("POST /session with a valid context persists it and history reflects it", a
 test("GET /text?context=<bad> coerces to prompts rather than returning empty", async () => {
   const { close, base } = await startServer();
   try {
-    const text = (await (
-      await fetch(`${base}/api/text?mode=random&context=zzz`)
-    ).json()) as GeneratedText;
+    const text = await json<GeneratedText>(await fetch(`${base}/api/text?mode=random&context=zzz`));
     assert.ok(text.text.length > 0, "coerced to a non-empty default corpus");
     for (const line of text.lines) {
       assert.ok(PROMPT_LINES.includes(line), "coerced result is prompts text, not the cli corpus");
@@ -154,9 +153,7 @@ test("GET /text?context=<bad> coerces to prompts rather than returning empty", a
 test("GET /text?context=cli returns lines from the cli corpus", async () => {
   const { close, base } = await startServer();
   try {
-    const text = (await (
-      await fetch(`${base}/api/text?mode=random&context=cli`)
-    ).json()) as GeneratedText;
+    const text = await json<GeneratedText>(await fetch(`${base}/api/text?mode=random&context=cli`));
     assert.ok(text.lines.length > 0);
     for (const line of text.lines) {
       assert.ok(CLI_LINES.includes(line), `expected cli line, got: "${line}"`);

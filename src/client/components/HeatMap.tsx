@@ -4,6 +4,7 @@ import type { Keymap } from "../../server/keymap/types";
 import { BOARD_HEIGHT, BOARD_WIDTH, KEY_LAYOUT } from "./glove80Layout";
 
 type Metric = "speed" | "error";
+const METRICS: readonly Metric[] = ["speed", "error"];
 
 const NO_DATA = "#222932";
 const NO_DATA_LABEL = "#8a95a5"; // 4.8:1 on NO_DATA
@@ -101,7 +102,7 @@ export function HeatMap({
           className="mb-2 flex items-center gap-2 text-xs text-ink-muted"
         >
           <span aria-hidden="true">color by</span>
-          {(["speed", "error"] as Metric[]).map((m) => (
+          {METRICS.map((m) => (
             <button
               key={m}
               aria-pressed={metric === m}

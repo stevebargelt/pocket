@@ -42,7 +42,7 @@ export function upsertSession(
   const context = payload.context ?? DEFAULT_CONTEXT;
   const clientId = payload.clientId ?? null;
 
-  const findByClientId = db.prepare(`SELECT id FROM sessions WHERE client_id = ?`);
+  const findByClientId = db.prepare<[string], { id: number }>(`SELECT id FROM sessions WHERE client_id = ?`);
   const insertSession = db.prepare(
     `INSERT INTO sessions
        (started_at, ended_at, context, layout_fingerprint, mode, wpm, awpm, error_rate, target_words, target_seconds, client_id)
@@ -55,7 +55,7 @@ export function upsertSession(
 
   const tx = db.transaction((): { id: number; created: boolean } => {
     if (clientId !== null) {
-      const existing = findByClientId.get(clientId) as { id: number } | undefined;
+      const existing = findByClientId.get(clientId);
       if (existing) return { id: existing.id, created: false };
     }
 
@@ -95,8 +95,9 @@ export function upsertSession(
 
   const { id, created } = tx();
   const session = db
-    .prepare(`SELECT ${SESSION_COLUMNS} FROM sessions WHERE id = ?`)
-    .get(id) as SessionRow;
+    .prepare<[number], SessionRow>(`SELECT ${SESSION_COLUMNS} FROM sessions WHERE id = ?`)
+    .get(id);
+  if (!session) throw new Error(`session ${id} not found after save`);
   return { session, created };
 }
 
@@ -116,19 +117,19 @@ export function saveSession(
  */
 export function getHistory(db: Db, limit = 500): HistoryEntry[] {
   const sessions = db
-    .prepare(`SELECT ${SESSION_COLUMNS} FROM sessions ORDER BY started_at ASC LIMIT ?`)
-    .all(limit) as SessionRow[];
+    .prepare<[number], SessionRow>(`SELECT ${SESSION_COLUMNS} FROM sessions ORDER BY started_at ASC LIMIT ?`)
+    .all(limit);
   if (sessions.length === 0) return [];
 
   const ids = sessions.map((s) => s.id);
   const placeholders = ids.map(() => "?").join(",");
   const statRows = db
-    .prepare(
+    .prepare<number[], SessionKeyStat & { sessionId: number }>(
       `SELECT session_id AS sessionId, key, mean_latency_ms AS meanLatencyMs,
               error_rate AS errorRate, samples
        FROM session_key_stats WHERE session_id IN (${placeholders})`,
     )
-    .all(...ids) as Array<SessionKeyStat & { sessionId: number }>;
+    .all(...ids);
 
   const bySession = new Map<number, SessionKeyStat[]>();
   for (const r of statRows) {

@@ -129,11 +129,15 @@ function TypingHistory({ keymap }: { keymap: Keymap | null }) {
   const safeIdx = Math.min(idx, Math.max(0, filtered.length - 1));
   const current = filtered[safeIdx];
 
+  // `history` is narrowed to non-null above, but a closure loses that; this
+  // const keeps it for selectFilter.
+  const allSessions = history;
+
   // Filter options are only the contexts the user has actually practiced, so a
   // selected filter always has at least one session.
   function selectFilter(f: Filter) {
     setFilter(f);
-    const next = f === "all" ? history! : history!.filter((h) => h.context === f);
+    const next = f === "all" ? allSessions : allSessions.filter((h) => h.context === f);
     setIdx(Math.max(0, next.length - 1));
   }
 

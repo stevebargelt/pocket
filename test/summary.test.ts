@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { summarizeByContext } from "../src/shared/summary";
 import type { SummaryEntry } from "../src/shared/summary";
+import { defined } from "./helpers/narrow";
 
 const DAY = 24 * 60 * 60 * 1000;
 const NOW = 1_700_000_000_000; // fixed clock for every windowing assertion
@@ -18,7 +19,7 @@ function close(actual: number, expected: number, msg?: string) {
 function find(summaries: ReturnType<typeof summarizeByContext>, context: string) {
   const s = summaries.find((x) => x.context === context);
   assert.ok(s, `expected a summary for ${context}`);
-  return s!;
+  return s;
 }
 
 test("groups by context, in picker order, with correct counts and means", () => {
@@ -63,7 +64,7 @@ test("a clearly-faster current window yields a positive percentage", () => {
     entry("prompts", 3, 60),
   ];
   const prompts = find(summarizeByContext(entries, NOW), "prompts");
-  close(prompts.deltaPct!, 50); // (60-40)/40
+  close(defined(prompts.deltaPct), 50); // (60-40)/40
   assert.equal(prompts.label, "50% faster");
 });
 
@@ -77,7 +78,7 @@ test("a clearly-slower current window yields a slower label", () => {
     entry("cli", 3, 40),
   ];
   const cli = find(summarizeByContext(entries, NOW), "cli");
-  close(cli.deltaPct!, -20); // (40-50)/50
+  close(defined(cli.deltaPct), -20); // (40-50)/50
   assert.equal(cli.label, "20% slower");
 });
 
@@ -91,7 +92,7 @@ test("a near-equal current window reads as flat", () => {
     entry("prompts", 3, 50),
   ];
   const flat = find(summarizeByContext(equal, NOW), "prompts");
-  close(flat.deltaPct!, 0);
+  close(defined(flat.deltaPct), 0);
   assert.equal(flat.label, "flat");
 
   // A change inside the ±2% band is still flat.

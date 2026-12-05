@@ -16,9 +16,11 @@ function fixtureDir(): string {
 
 function sourcesFor(db: ReturnType<typeof openDb>, context: string): string[] {
   return db
-    .prepare("SELECT DISTINCT source FROM corpus_items WHERE context = ? ORDER BY source")
+    .prepare<[string], { source: string }>(
+      "SELECT DISTINCT source FROM corpus_items WHERE context = ? ORDER BY source",
+    )
     .all(context)
-    .map((r) => (r as { source: string }).source);
+    .map((r) => r.source);
 }
 
 test("seedCorpus loads the committed prompts seed", () => {

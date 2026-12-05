@@ -42,11 +42,11 @@ export function rankWeakest(
 
 function loadStats(db: Db, kind: StatKind, fp: string): StatRow[] {
   return db
-    .prepare(
+    .prepare<[string], StatRow>(
       `SELECT ${STAT_TABLES[kind].unitCol} AS unit, latency_ms_ema AS latencyMsEma, error_rate_ema AS errorRateEma, samples
        FROM ${STAT_TABLES[kind].table} WHERE layout_fingerprint = ?`,
     )
-    .all(fp) as StatRow[];
+    .all(fp);
 }
 
 export function rankWeakKeys(db: Db, fp: string): WeakUnit[] {

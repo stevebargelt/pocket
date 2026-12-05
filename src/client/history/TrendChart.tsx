@@ -35,7 +35,7 @@ export function TrendChart({ history }: { history: HistoryEntry[] }) {
           />
           <Tooltip
             contentStyle={{ background: "#1a1f26", border: "1px solid #2a313b", color: "#c9d3e0" }}
-            labelFormatter={(s) => `session ${s} · ${data[(s as number) - 1]?.date ?? ""}`}
+            labelFormatter={(s) => `session ${s} · ${data[Number(s) - 1]?.date ?? ""}`}
           />
           <Legend wrapperStyle={{ fontSize: 12 }} />
           <Line yAxisId="wpm" type="monotone" dataKey="wpm" name="raw wpm" stroke="#e2b714" dot={false} />

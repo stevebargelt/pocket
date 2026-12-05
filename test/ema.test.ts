@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { applyEma, applyMean, foldSample, foldKeystrokes, type FoldStat } from "../src/server/ema";
 import { WARMUP_SAMPLES } from "../src/shared/constants";
 import type { KeystrokeRecord } from "../src/shared/types";
+import { defined } from "./helpers/narrow";
 
 function ks(index: number, expectedChar: string, correct: boolean, latencyMs: number): KeystrokeRecord {
   return { index, expectedChar, actualChar: correct ? expectedChar : "?", latencyMs, correct };
@@ -12,7 +13,7 @@ function ks(index: number, expectedChar: string, correct: boolean, latencyMs: nu
 function foldLatencies(latencies: number[]): FoldStat {
   let stat: FoldStat | undefined;
   for (const l of latencies) stat = foldSample(stat, l, 0, 0.2);
-  return stat!;
+  return defined(stat);
 }
 
 const approx = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-9, `${a} ≈ ${b}`);
@@ -47,7 +48,7 @@ test("foldKeystrokes: per-key warmup mean over a known short sequence", () => {
   // is still inside the warmup window, so the stat is the arithmetic mean.
   const seq = [ks(0, "a", true, 100), ks(1, "a", false, 200)];
   const { keys } = foldKeystrokes(seq, 0.2);
-  const a = keys.get("a")!;
+  const a = defined(keys.get("a"));
   assert.equal(a.samples, 2);
   approx(a.latencyMsEma, 150); // (100+200)/2
   approx(a.errorRateEma, 0.5); // (0+1)/2
@@ -77,8 +78,8 @@ test("foldKeystrokes: bigram only forms at consecutive text positions", () => {
   const seq = [ks(0, "t", true, 100), ks(1, "h", true, 150), ks(2, "e", true, 120)];
   const { bigrams } = foldKeystrokes(seq, 0.2);
   assert.deepEqual([...bigrams.keys()].sort(), ["he", "th"]);
-  assert.equal(bigrams.get("th")!.latencyMsEma, 150); // single-sample mean == latency of the 2nd char
-  assert.equal(bigrams.get("th")!.samples, 1);
+  assert.equal(defined(bigrams.get("th")).latencyMsEma, 150); // single-sample mean == latency of the 2nd char
+  assert.equal(defined(bigrams.get("th")).samples, 1);
 });
 
 test("foldKeystrokes: re-typed position does not create a phantom bigram", () => {
@@ -87,7 +88,7 @@ test("foldKeystrokes: re-typed position does not create a phantom bigram", () =>
   const { bigrams } = foldKeystrokes(seq, 0.2);
   // Only "th" (positions 0->1) forms; the same-index retype pair (1->1) does not.
   assert.deepEqual([...bigrams.keys()], ["th"]);
-  const th = bigrams.get("th")!;
+  const th = defined(bigrams.get("th"));
   assert.equal(th.samples, 1);
   assert.equal(th.errorRateEma, 1, "bigram counts as an error when either char was wrong");
 });
@@ -96,8 +97,8 @@ test("EMA is order-dependent once past the warmup window", () => {
   // Four samples each: the mean phase is order-free, but the live-EMA tail is not.
   const a = [ks(0, "a", true, 100), ks(1, "a", true, 300), ks(2, "a", true, 100), ks(3, "a", true, 300)];
   const b = [ks(0, "a", true, 300), ks(1, "a", true, 100), ks(2, "a", true, 300), ks(3, "a", true, 100)];
-  const ab = foldKeystrokes(a, 0.2).keys.get("a")!;
-  const ba = foldKeystrokes(b, 0.2).keys.get("a")!;
+  const ab = defined(foldKeystrokes(a, 0.2).keys.get("a"));
+  const ba = defined(foldKeystrokes(b, 0.2).keys.get("a"));
   assert.notEqual(ab.latencyMsEma, ba.latencyMsEma);
 });
 
@@ -118,13 +119,13 @@ test("incremental fold == from-scratch rebuild across the warmup boundary", () =
     ks(3, "a", true, 400),
     ks(4, "a", true, 500),
   ];
-  const full = foldKeystrokes(seq, 0.2).keys.get("a")!;
+  const full = defined(foldKeystrokes(seq, 0.2).keys.get("a"));
   // Split mid-warmup (after 2 samples) and resume from the persisted partial
   // stat — exactly what the incremental write path does. Compared per-key
   // because a split drops the bigram pair that straddles it (sessions split on
   // text-position resets, so this never happens to bigrams in practice).
   const part1 = foldKeystrokes(seq.slice(0, 2), 0.2);
-  const part2 = foldKeystrokes(seq.slice(2), 0.2, part1).keys.get("a")!;
+  const part2 = defined(foldKeystrokes(seq.slice(2), 0.2, part1).keys.get("a"));
   assert.ok(full.samples > WARMUP_SAMPLES, "sequence must cross the warmup boundary");
   assert.equal(part2.samples, full.samples);
   approx(part2.latencyMsEma, full.latencyMsEma);
@@ -156,7 +157,7 @@ test("foldKeystrokes: a generator over a sequence folds identically to the array
   }
   const fromArray = foldKeystrokes(seq, 0.2);
   const fromStream = foldKeystrokes(stream(), 0.2);
-  assert.ok(fromArray.keys.get("h")!.samples > WARMUP_SAMPLES, "fixture must pass warmup");
+  assert.ok(defined(fromArray.keys.get("h")).samples > WARMUP_SAMPLES, "fixture must pass warmup");
   assert.deepEqual(fromStream.keys, fromArray.keys);
   assert.deepEqual(fromStream.bigrams, fromArray.bigrams);
   // Guard against the fold silently producing nothing for both inputs.

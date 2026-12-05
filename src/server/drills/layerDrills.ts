@@ -174,7 +174,7 @@ export function selectLines(candidates: string[], weakBigrams: string[], count: 
       .map((line) => ({
         line,
         score: weakBigrams.reduce(
-          (s, b) => s + (containsBigram(line, b) ? weightOf.get(b)! : 0),
+          (s, b) => s + (containsBigram(line, b) ? (weightOf.get(b) ?? 0) : 0),
           0,
         ),
       }))

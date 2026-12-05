@@ -1,9 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { AddressInfo } from "node:net";
 import { createApp } from "../src/server/app";
 import { openDb, type Db } from "../src/server/db";
 import type { KeystrokeRecord, SessionRow } from "../src/shared/types";
+import { portOf } from "./helpers/http";
+import { defined } from "./helpers/narrow";
 
 async function withServer(fn: (base: string, db: Db) => Promise<void>): Promise<void> {
   const db = openDb(":memory:");
@@ -12,8 +13,7 @@ async function withServer(fn: (base: string, db: Db) => Promise<void>): Promise<
     const s = app.listen(0, () => resolve(s));
   });
   try {
-    const { port } = server.address() as AddressInfo;
-    await fn(`http://localhost:${port}`, db);
+    await fn(`http://localhost:${portOf(server)}`, db);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     db.close();
@@ -51,7 +51,7 @@ function post(base: string, body: unknown): Promise<Response> {
 }
 
 const count = (db: Db, table: string): number =>
-  (db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
+  defined(db.prepare<[], { n: number }>(`SELECT COUNT(*) AS n FROM ${table}`).get()).n;
 
 const keyStats = (db: Db): unknown[] =>
   db
@@ -64,18 +64,18 @@ const keyStats = (db: Db): unknown[] =>
 test("replaying a POST with the same clientId returns the existing session (201 then 200)", async () => {
   await withServer(async (base, db) => {
     const body = payload();
-    const nKeys = (body.keystrokes as unknown[]).length;
+    const nKeys = TEXT.length; // payload() has one keystroke per character
 
     const first = await post(base, body);
     assert.equal(first.status, 201, "first save creates the session");
-    const a = (await first.json()) as SessionRow;
+    const a: SessionRow = await first.json();
     const statsAfterFirst = keyStats(db);
     assert.ok(statsAfterFirst.length > 0, "the first save updated key_stats");
     const sessionKeyStatsAfterFirst = count(db, "session_key_stats");
 
     const second = await post(base, body);
     assert.equal(second.status, 200, "replay returns the existing session");
-    const b = (await second.json()) as SessionRow;
+    const b: SessionRow = await second.json();
 
     assert.equal(b.id, a.id, "same session id");
     assert.deepEqual(b, a, "same SessionRow body");
@@ -91,12 +91,12 @@ test("a replay with a different body under the same clientId is not merged (firs
     const clientId = crypto.randomUUID();
     const first = await post(base, payload({ clientId }));
     assert.equal(first.status, 201);
-    const a = (await first.json()) as SessionRow;
+    const a: SessionRow = await first.json();
     const stats = keyStats(db);
 
     const second = await post(base, payload({ clientId, endedAt: 30_000, context: "cli" }));
     assert.equal(second.status, 200);
-    assert.deepEqual((await second.json()) as SessionRow, a, "original row returned unchanged");
+    assert.deepEqual(await second.json(), a, "original row returned unchanged");
     assert.equal(count(db, "sessions"), 1);
     assert.deepEqual(keyStats(db), stats);
   });
@@ -108,8 +108,8 @@ test("POSTs with different clientIds create two sessions, both 201", async () =>
     const r2 = await post(base, payload());
     assert.equal(r1.status, 201);
     assert.equal(r2.status, 201);
-    const a = (await r1.json()) as SessionRow;
-    const b = (await r2.json()) as SessionRow;
+    const a: SessionRow = await r1.json();
+    const b: SessionRow = await r2.json();
     assert.notEqual(a.id, b.id);
     assert.equal(count(db, "sessions"), 2);
   });
@@ -127,9 +127,9 @@ test("POST /session rejects a missing or malformed clientId with 400 naming clie
     for (const c of cases) {
       const res = await post(base, c.body);
       assert.equal(res.status, 400, `${c.name} is rejected`);
-      const body = (await res.json()) as { error?: unknown };
+      const body: { error?: unknown } = await res.json();
       assert.equal(typeof body.error, "string", `${c.name} returns an error string`);
-      assert.match(body.error as string, /clientId/, `${c.name} error names clientId`);
+      assert.match(String(body.error), /clientId/, `${c.name} error names clientId`);
     }
     assert.equal(count(db, "sessions"), 0, "nothing was written");
   });

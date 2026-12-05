@@ -1,12 +1,18 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { once } from "node:events";
+import { EventEmitter, once } from "node:events";
 import { mkdtempSync, readFileSync, utimesSync, writeFileSync, type FSWatcher } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { fsWatchDir, KeymapHolder, newestKeymap, type WatchDir } from "../src/server/keymap/holder";
+import { fsWatchDir, KeymapHolder, newestKeymap, type DirWatcher, type WatchDir } from "../src/server/keymap/holder";
 import { LAYOUT_FINGERPRINT } from "../src/shared/constants";
+import { defined } from "./helpers/narrow";
+
+/** fs.watch's FSWatcher is an EventEmitter; a hand-made DirWatcher is not. */
+function isFsWatcher(watcher: DirWatcher): watcher is FSWatcher {
+  return watcher instanceof EventEmitter;
+}
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const factorySrc = readFileSync(resolve(HERE, "fixtures/keymaps/factory.keymap"), "utf8");
@@ -17,7 +23,7 @@ const customSrc = readFileSync(resolve(HERE, "fixtures/keymaps/custom.keymap"), 
  * when the test says and never arrives late from the OS.
  */
 function manualWatcher() {
-  const state = { onChange: null as (() => void) | null, closed: false };
+  const state: { onChange: (() => void) | null; closed: boolean } = { onChange: null, closed: false };
   const watchDir: WatchDir = (_dir, onChange) => {
     state.onChange = onChange;
     return { close: () => void (state.closed = true) };
@@ -51,7 +57,7 @@ test("holder loads the newest *.keymap in its directory", (t) => {
   const holder = new KeymapHolder({ dir, watch: false });
   t.after(() => holder.close());
   assert.ok(
-    holder.getActiveKeymap()!.layers.some((l) => l.name === "Symbols"),
+    defined(holder.getActiveKeymap()).layers.some((l) => l.name === "Symbols"),
     "active keymap is the newer custom variant (renamed Symbols layer)",
   );
 });
@@ -100,7 +106,7 @@ test("directory watcher debounces a rapid edit burst into a single reload", (t) 
   assert.equal(holder.getActiveFingerprint(), lastFingerprint);
   assert.notEqual(holder.getActiveFingerprint(), LAYOUT_FINGERPRINT, "a real keymap is now active");
   assert.ok(
-    holder.getActiveKeymap()!.layers.some((l) => l.name === "Symbols"),
+    defined(holder.getActiveKeymap()).layers.some((l) => l.name === "Symbols"),
     "reloaded to the newest (custom) export",
   );
 });
@@ -135,7 +141,8 @@ test("fsWatchDir forwards fs.watch change events, swallows errors, and closes", 
   // start-up and nothing can hang waiting for an event that never arrives.
   const dir = mkdtempSync(join(tmpdir(), "pocket-km-fswatch-"));
   let changes = 0;
-  const watcher = fsWatchDir(dir, () => changes++) as FSWatcher;
+  const watcher = fsWatchDir(dir, () => changes++);
+  assert.ok(isFsWatcher(watcher), "fsWatchDir returns the fs.watch FSWatcher");
   t.after(() => watcher.close());
 
   // fs.watch(dir, listener) registers `listener` for the watcher's "change" event.
