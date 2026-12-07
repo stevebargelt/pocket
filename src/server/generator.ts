@@ -65,7 +65,7 @@ export function generateText(
         .map((item) => ({
           item,
           score: weakUnits.reduce(
-            (s, b) => s + (containsBigram(item.text, b) ? weightOf.get(b)! : 0),
+            (s, b) => s + (containsBigram(item.text, b) ? (weightOf.get(b) ?? 0) : 0),
             0,
           ),
         }))

@@ -46,9 +46,9 @@ test("backspace at position 0 is a no-op", () => {
 });
 
 test("capture performs no network I/O", () => {
-  const original = (globalThis as { fetch?: unknown }).fetch;
+  const original = globalThis.fetch;
   let called = false;
-  (globalThis as { fetch?: unknown }).fetch = () => {
+  globalThis.fetch = () => {
     called = true;
     throw new Error("no fetch on the keydown path");
   };
@@ -59,6 +59,6 @@ test("capture performs no network I/O", () => {
     buf.type("c");
     assert.equal(called, false);
   } finally {
-    (globalThis as { fetch?: unknown }).fetch = original;
+    globalThis.fetch = original;
   }
 });

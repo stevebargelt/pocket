@@ -17,7 +17,8 @@ export function loadSettings(): Settings {
   try {
     const raw = localStorage.getItem(KEY);
     if (!raw) return { ...DEFAULTS };
-    return { ...DEFAULTS, ...(JSON.parse(raw) as Partial<Settings>) };
+    const stored: Partial<Settings> = JSON.parse(raw);
+    return { ...DEFAULTS, ...stored };
   } catch {
     return { ...DEFAULTS };
   }

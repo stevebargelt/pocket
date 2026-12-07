@@ -72,7 +72,7 @@ export function chordFromEvent(e: ChordEventLike): string | null {
 }
 
 export function isDrillChord(id: unknown): id is DrillChord {
-  return (DRILL_CHORDS as readonly unknown[]).includes(id);
+  return DRILL_CHORDS.some((c) => c === id);
 }
 
 /**
@@ -147,7 +147,7 @@ export function buildDrillPrompts(rand: () => number = Math.random): DrillChord[
       }
       r -= n;
     }
-    remaining.set(pick, remaining.get(pick)! - 1);
+    remaining.set(pick, (remaining.get(pick) ?? 0) - 1);
     out.push(pick);
     prev = pick;
   }

@@ -30,7 +30,8 @@ export type DrillText = LayerDrill | ThumbDrill;
 async function getJson<T>(url: string): Promise<T> {
   const res = await fetch(url);
   if (!res.ok) throw new Error(`GET ${url} failed: ${res.status}`);
-  return res.json() as Promise<T>;
+  const body: T = await res.json();
+  return body;
 }
 
 export const api = {
@@ -59,7 +60,8 @@ export const api = {
       body: JSON.stringify(payload),
     });
     if (!res.ok) throw new Error(`POST /api/session failed: ${res.status}`);
-    return res.json() as Promise<SessionRow>;
+    const row: SessionRow = await res.json();
+    return row;
   },
   /** Every stored shortcut drill with its summary, oldest first. */
   shortcutDrills: () => getJson<ShortcutDrillRow[]>("/api/shortcut-drills"),
@@ -70,7 +72,8 @@ export const api = {
       body: JSON.stringify(payload),
     });
     if (!res.ok) throw new Error(`POST /api/shortcut-drills failed: ${res.status}`);
-    return res.json() as Promise<ShortcutDrillRow>;
+    const row: ShortcutDrillRow = await res.json();
+    return row;
   },
 };
 

@@ -27,7 +27,7 @@ export function readSeeds(seedsDir: string = SEEDS_DIR): Seed[] {
   return readdirSync(seedsDir)
     .filter((f) => f.endsWith(".json"))
     .sort()
-    .map((f) => JSON.parse(readFileSync(join(seedsDir, f), "utf8")) as Seed);
+    .map((f): Seed => JSON.parse(readFileSync(join(seedsDir, f), "utf8")));
 }
 
 /**
@@ -69,6 +69,6 @@ export function seedCorpus(db: Db, seedsDir: string = SEEDS_DIR): number {
 
 export function getCorpus(db: Db, context = "prompts"): CorpusItem[] {
   return db
-    .prepare("SELECT id, text FROM corpus_items WHERE context = ?")
-    .all(context) as CorpusItem[];
+    .prepare<[string], CorpusItem>("SELECT id, text FROM corpus_items WHERE context = ?")
+    .all(context);
 }
